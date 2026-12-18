@@ -9,7 +9,7 @@
     "typecheck": "tsc -b --noEmit",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:rules": "firebase emulators:exec --only firestore,auth --project demo-talloubi \"node tests/rules.test.mjs\""
+    "test:rules": "firebase emulators:exec --only firestore,auth --project demo-talloubi \"node tests/rules.emulator.mjs\""
   },
   "dependencies": {
     "firebase": "^13.5.1",
