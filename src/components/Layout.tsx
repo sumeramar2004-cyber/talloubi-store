@@ -6,6 +6,7 @@ import { isTeamRole } from '../lib/logic';
 import { isConfigured, WHATSAPP } from '../lib/firebase';
 import { whatsappLink } from '../lib/logic';
 import { Footer } from './Footer';
+import { UpdateBar } from './UpdateBar';
 
 const TABS: { to: string; label: string; icon: IconName; match: string[] }[] = [
   { to: '/home', label: 'الرئيسية', icon: 'home', match: ['/home'] },
@@ -84,6 +85,7 @@ export function Layout() {
         <Icon name="chat" size={22} />
       </a>}
 
+      <UpdateBar />
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>
   );

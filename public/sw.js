@@ -1,7 +1,7 @@
 // عامل خدمة بسيط لطلوبي: يجعل المتجر قابلاً للتثبيت ويسرّع الفتح.
 // الصفحة: من الشبكة أولاً (لتصل التحديثات فوراً)، والملفات الثابتة ذات البصمة: من الذاكرة أولاً.
 // لا يخزّن أي طلبات لـ Firebase أو بيانات العملاء.
-const CACHE = 'talloubi-static-v1';
+const CACHE = 'talloubi-static-v2';
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => {
@@ -14,7 +14,8 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return; // Firebase والخطوط: بدون تدخل
   if (req.mode === 'navigate') {
-    e.respondWith(fetch(req).then((res) => { const copy = res.clone(); caches.open(CACHE).then((c) => c.put('./', copy)); return res; })
+    // no-cache: يتحقق من الخادم في كل فتح فلا تبقى نسخة قديمة من الصفحة في ذاكرة المتصفح
+    e.respondWith(fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' }).then((res) => { const copy = res.clone(); caches.open(CACHE).then((c) => c.put('./', copy)); return res; })
       .catch(() => caches.match('./')));
     return;
   }
