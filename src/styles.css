@@ -507,8 +507,13 @@ details[open] > summary::after { transform: rotate(180deg); }
 .addr { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 56px; padding: 10px 14px; border-radius: var(--r-sm); border: 1.5px solid var(--line); background: #fff; text-align: right; }
 .addr small { display: block; color: var(--muted); font-size: 12px; } .addr.on { border-color: var(--brand); background: var(--brand-soft); }
 .addr-card { display: grid; gap: 6px; } .addr-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.field .city-q { min-height: 44px; background: var(--cream); }
-.field.has-err .city-q { border-color: var(--line); }
+.city-list { list-style: none; margin: 0; padding: 4px; border: 1px solid var(--line); border-radius: var(--r-sm); background: #fff; max-height: 248px; overflow-y: auto; box-shadow: 0 8px 24px rgba(30,20,20,.08); font-weight: 400; }
+.city-list li { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 46px; padding: 8px 12px; border-radius: 10px; font-size: 15px; cursor: pointer; }
+.city-list li small { color: var(--muted, #6b6060); font-size: 13px; white-space: nowrap; }
+.city-list li:hover, .city-list li.on { background: var(--cream); }
+.city-list li.on span { color: var(--brand); font-weight: 600; }
+.city-list .city-other { color: var(--brand); font-size: 14px; border-top: 1px solid var(--line); border-radius: 0 0 10px 10px; }
+.city-list .city-none { cursor: default; color: var(--muted, #6b6060); font-size: 14px; line-height: 1.6; }
 
 /* الإشعارات */
 .notifs { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
