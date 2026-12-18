@@ -507,8 +507,8 @@ details[open] > summary::after { transform: rotate(180deg); }
 .addr { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 56px; padding: 10px 14px; border-radius: var(--r-sm); border: 1.5px solid var(--line); background: #fff; text-align: right; }
 .addr small { display: block; color: var(--muted); font-size: 12px; } .addr.on { border-color: var(--brand); background: var(--brand-soft); }
 .addr-card { display: grid; gap: 6px; } .addr-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.city-search { margin-bottom: 4px; }
-.city-search input { width: 100%; min-height: 46px; border: 1px solid var(--line); border-radius: var(--r-sm); padding: 0 14px; font-size: 16px; background: var(--cream); }
+.field .city-q { min-height: 44px; background: var(--cream); }
+.field.has-err .city-q { border-color: var(--line); }
 
 /* الإشعارات */
 .notifs { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }

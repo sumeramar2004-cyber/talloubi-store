@@ -20,25 +20,23 @@ export function CityPicker({ cities, cityId, other, onChange, showFee, errCity, 
   const list = found.some((c) => c.id === cityId) ? found : [...all.filter((c) => c.id === cityId), ...found];
   return (
     <>
-      {all.length > 5 && (
-        <div className="city-search">
-          <input type="search" aria-label="ابحث عن مدينة" placeholder="ابحث عن مدينتك…" value={q} onChange={(e) => {
+      <div className={errCity ? 'field city-field has-err' : 'field city-field'}>
+        <span>المدينة</span>
+        {all.length > 0 && (
+          <input className="city-q" type="search" aria-label="ابحث عن مدينة" placeholder="ابحث عن مدينتك…" value={q} onChange={(e) => {
             const v = e.target.value; setQ(v);
             const m = searchCities(all, v);
             if (v.trim() && m.length === 1 && m[0].id !== cityId) onChange(m[0].id, other);
           }} />
-          {q.trim() && !found.length && <small className="muted">لا توجد مدينة بهذا الاسم. اختر «مدينة أخرى» واكتب اسمها.</small>}
-        </div>
-      )}
-      <label className={errCity ? 'field has-err' : 'field'}>
-        <span>المدينة</span>
+        )}
+        {q.trim() && !found.length && <small className="muted">لا توجد مدينة بهذا الاسم. اختر «مدينة أخرى» من القائمة واكتب اسمها.</small>}
         <select aria-label="المدينة" value={cityId} onChange={(e) => onChange(e.target.value, other)} aria-invalid={!!errCity}>
           <option value="">اختر المدينة</option>
           {list.map((c) => <option key={c.id} value={c.id}>{c.name}{showFee ? ` — توصيل ${formatPrice(c.fee)}` : ''}</option>)}
           <option value="other">مدينة أخرى</option>
         </select>
         {errCity && <small className="err">{errCity}</small>}
-      </label>
+      </div>
       {cityId === 'other' && (
         <label className={errOther ? 'field has-err' : 'field'}>
           <span>اسم مدينتك</span>
