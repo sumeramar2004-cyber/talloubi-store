@@ -66,8 +66,8 @@ export function Home() {
       <section className="hero">
         <div className="hero-text">
           <p className="eyebrow">صباح الترتيب ✦ أهلاً بك</p>
-          <h1>نرتب تفاصيلك،<br /><span>لتتفرغ لطموحك.</span></h1>
-          <p className="muted">متجر شبابي لمستلزمات الدراسة والتنظيم والإكسسوارات التقنية.</p>
+          {settings.home.title.trim() ? <h1>{settings.home.title}</h1> : <h1>نرتب تفاصيلك،<br /><span>لتتفرغ لطموحك.</span></h1>}
+          <p className="muted">{settings.home.subtitle.trim() || 'متجر شبابي لمستلزمات الدراسة والتنظيم والإكسسوارات التقنية.'}</p>
           <Link to="/shop" className="btn btn-brand press">تسوّق الآن <Icon name="arrow" size={18} /></Link>
         </div>
         <img src="./brand/desk.webp" alt="طلوبي على مكتبه المرتب" className="hero-img" />

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { couponDiscount, customerCanCancel, normalizeCode, orderTotal, salesStats } from './logic';
-import type { Coupon, Order, Product } from './types';
+import {
+  can, canReview, complementProducts, couponDiscount, customerStatus, filterOrders, financeReport, invoiceAvailable, makeEvent, makeOrderCode,
+  normalizeCode, orderStage, orderTotal, paymentLabel, permsOf, ratingSummary, salesStats, searchCities, similarProducts, stageCounts, validateAddress,
+} from './logic';
+import type { CartLine, City, Coupon, Order, Product } from './types';
 
 const NOW = new Date(2026, 5, 15, 12).getTime();
 const coupon = (c: Partial<Coupon> = {}): Coupon => ({
@@ -40,17 +43,6 @@ describe('أكواد الخصم', () => {
   });
 });
 
-describe('إلغاء العميل', () => {
-  it('مسموح فقط للطلب الجديد غير المدفوع أو المرفوض إثباته', () => {
-    expect(customerCanCancel(order())).toBe(true);
-    expect(customerCanCancel(order({ paymentStatus: 'rejected' }))).toBe(true);
-    expect(customerCanCancel(order({ paymentStatus: 'pending_review' }))).toBe(false);
-    expect(customerCanCancel(order({ paymentStatus: 'paid' }))).toBe(false);
-    expect(customerCanCancel(order({ status: 'confirmed' }))).toBe(false);
-    expect(customerCanCancel(order({ status: 'cancelled' }))).toBe(false);
-  });
-});
-
 describe('إحصائيات المبيعات', () => {
   const products: Product[] = [{
     id: 'p1', name: 'دفتر', description: '', categoryId: 'c', price: 50, images: [], featured: false, preorder: false, active: true, createdAt: 0,
@@ -80,5 +72,125 @@ describe('إحصائيات المبيعات', () => {
     expect(s.lowStock).toEqual([{ productId: 'p1', name: 'دفتر', variant: 'أحمر', stock: 1 }]);
     expect(s.pendingReview).toBe(1);
     expect(s.pendingFee).toBe(1);
+  });
+});
+
+describe('مراحل الطلب', () => {
+  it('التحويل المصرفي لا يُعتبر مدفوعاً قبل تأكيد الإدارة', () => {
+    expect(orderStage(order({ payment: 'bank', paymentStatus: 'unpaid' }))).toBe('awaiting_proof');
+    expect(orderStage(order({ payment: 'bank', paymentStatus: 'pending_review' }))).toBe('review');
+    expect(orderStage(order({ payment: 'bank', paymentStatus: 'rejected' }))).toBe('awaiting_proof');
+    expect(orderStage(order({ payment: 'bank', paymentStatus: 'paid', status: 'confirmed' }))).toBe('confirmed');
+    expect(paymentLabel(order({ payment: 'bank', paymentStatus: 'unpaid' }))).toBe('بانتظار إثبات التحويل');
+    expect(customerStatus(order({ payment: 'bank', paymentStatus: 'pending_review' }))).toBe('قيد مراجعة التحويل');
+  });
+  it('الدفع عند الاستلام ومراحل التجهيز', () => {
+    expect(orderStage(order())).toBe('new');
+    expect(orderStage(order({ status: 'confirmed' }))).toBe('confirmed');
+    expect(orderStage(order({ status: 'ready' }))).toBe('ready');
+    expect(orderStage(order({ status: 'shipping', payment: 'bank' }))).toBe('shipping');
+    expect(orderStage(order({ status: 'cancelled', payment: 'bank', paymentStatus: 'pending_review' }))).toBe('cancelled');
+    expect(customerStatus(order())).toBe('بانتظار التأكيد');
+  });
+  it('الفاتورة والتقييم بعد الاستلام فقط', () => {
+    expect(invoiceAvailable(order(), false)).toBe(false);
+    expect(invoiceAvailable(order({ status: 'shipping' }), false)).toBe(false);
+    expect(invoiceAvailable(order({ status: 'delivered' }), false)).toBe(true);
+    expect(invoiceAvailable(order(), true)).toBe(true);
+    expect(canReview(order({ status: 'shipping' }))).toBe(false);
+    expect(canReview(order({ status: 'delivered' }))).toBe(true);
+  });
+  it('كود الطلب 6 أحرف بلا أحرف ملتبسة', () => {
+    for (let i = 0; i < 50; i++) expect(makeOrderCode()).toMatch(/^[A-HJKMNP-Z2-9]{6}$/);
+    expect(makeOrderCode(() => 0)).toBe('AAAAAA');
+  });
+  it('حدث السجل الزمني', () => {
+    const e = makeEvent('status', 'x'.repeat(400), { uid: 'a', name: 'مدير' }, 5);
+    expect(e).toMatchObject({ at: 5, type: 'status', by: 'a', byName: 'مدير' });
+    expect(e.text).toHaveLength(300);
+  });
+});
+
+describe('بحث وفلترة طلبات الإدارة', () => {
+  const list = [
+    order({ id: 'a', number: 'TL-1', code: 'ABC234', createdAt: 1000, delivery: { name: 'سارة علي', phone: '0911111111', city: 'طرابلس', address: 'x' } }),
+    order({ id: 'b', number: 'TL-2', createdAt: 2000, payment: 'bank', paymentStatus: 'pending_review', delivery: { name: 'أحمد', phone: '0922222222', city: 'بنغازي', address: 'x' } }),
+    order({ id: 'c', number: 'TL-3', createdAt: 3000, status: 'delivered', phone2: '0933333333' }),
+    order({ id: 'd', number: 'TL-4', createdAt: 4000, status: 'cancelled' }),
+  ];
+  const ids = (f: Parameters<typeof filterOrders>[1]) => filterOrders(list, f).map((o) => o.id);
+  it('بحث بالرقم والكود والاسم والهاتف', () => {
+    expect(ids({ q: 'TL-2' })).toEqual(['b']);
+    expect(ids({ q: 'abc234' })).toEqual(['a']); // دون حساسية لحالة الأحرف
+    expect(ids({ q: 'ABC234' })).toEqual(['a']);
+    expect(ids({ q: 'ساره' })).toEqual(['a']);
+    expect(ids({ q: '092 222' })).toEqual(['b']);
+    expect(ids({ q: '0933' })).toEqual(['c']);
+  });
+  it('فلترة بالمرحلة والدفع والمدينة والتاريخ والترتيب', () => {
+    expect(ids({ stage: 'open' })).toEqual(['b', 'a']);
+    expect(ids({ stage: 'review' })).toEqual(['b']);
+    expect(ids({ payment: 'bank' })).toEqual(['b']);
+    expect(ids({ city: 'بنغازي' })).toEqual(['b']);
+    expect(ids({ from: 1500, to: 3500 })).toEqual(['c', 'b']);
+    expect(ids({ sort: 'old' })).toEqual(['a', 'b', 'c', 'd']);
+    const c = stageCounts(list);
+    expect([c.new, c.review, c.delivered, c.cancelled]).toEqual([1, 1, 1, 1]);
+  });
+});
+
+describe('الصلاحيات حسب الشخص', () => {
+  it('المالك كل شيء، والافتراضي للمدير والموظف', () => {
+    expect(permsOf({ role: 'owner', perms: [] })).toHaveLength(8);
+    expect(permsOf({ role: 'admin' })).toHaveLength(8);
+    expect(permsOf({ role: 'staff' })).toEqual(['orders', 'stock']);
+    expect(permsOf({ role: 'customer', perms: ['orders'] })).toEqual([]);
+    expect(permsOf(null)).toEqual([]);
+  });
+  it('الصلاحيات المخصصة تُحترم', () => {
+    const u = { role: 'staff' as const, perms: ['payments' as const] };
+    expect(can(u, 'payments')).toBe(true);
+    expect(can(u, 'orders')).toBe(false);
+    expect(can({ role: 'admin', perms: ['products'] }, 'settings')).toBe(false);
+  });
+});
+
+describe('الاقتراحات والتقييمات والعناوين', () => {
+  const P = (id: string, cat: string, x: Partial<Product> = {}): Product => ({
+    id, name: id, description: '', categoryId: cat, price: 10, images: [], featured: false, preorder: false, active: true,
+    variants: [{ id: 'v', name: 'v', stock: 5 }], createdAt: 0, ...x,
+  });
+  const all = [P('a', 'pens'), P('b', 'pens'), P('c', 'bags', { suggested: true }), P('d', 'bags', { variants: [{ id: 'v', name: 'v', stock: 0 }] }), P('e', 'tech', { active: false })];
+  it('المشابهة من نفس التصنيف وبدون النافد أو المخفي', () => {
+    expect(similarProducts(all[0], all).map((p) => p.id)).toEqual(['b', 'c']);
+  });
+  it('التكميلية: ليست في السلة، والمقترحة أولاً', () => {
+    const lines = [{ productId: 'a' } as CartLine];
+    expect(complementProducts(lines, all).map((p) => p.id)).toEqual(['c', 'b']);
+  });
+  it('متوسط التقييم', () => {
+    expect(ratingSummary([])).toEqual({ avg: 0, count: 0 });
+    expect(ratingSummary([{ rating: 5 }, { rating: 4 }, { rating: 4 }])).toEqual({ avg: 4.3, count: 3 });
+  });
+  it('العنوان والبحث في المدن', () => {
+    expect(validateAddress({ label: '', name: 'سارة', phone: '0912345678', cityId: 'x', city: 'طرابلس', address: 'حي الأندلس', notes: '' })).toEqual({});
+    expect(Object.keys(validateAddress({ label: '', name: '', phone: '1', cityId: null, city: '', address: '', notes: '' }))).toHaveLength(4);
+    const cities = [{ id: '1', name: 'طرابلس' }, { id: '2', name: 'الزاوية' }, { id: '3', name: 'مصراتة' }] as City[];
+    expect(searchCities(cities, 'زاويه').map((c) => c.id)).toEqual(['2']);
+    expect(searchCities(cities, '')).toHaveLength(3);
+  });
+});
+
+describe('التقرير المالي', () => {
+  it('يفصل النقد والتحويلات المؤكدة والمعلقة ورسوم التوصيل', () => {
+    const r = financeReport([
+      order({ status: 'delivered', subtotal: 100, deliveryFee: 10 }),
+      order({ status: 'new', subtotal: 50, deliveryFee: null }),
+      order({ payment: 'bank', paymentStatus: 'paid', status: 'confirmed', subtotal: 80, discount: 8, deliveryFee: 15 }),
+      order({ payment: 'bank', paymentStatus: 'pending_review', subtotal: 40, deliveryFee: 5 }),
+      order({ status: 'cancelled', subtotal: 999, deliveryFee: 10 }),
+      order({ status: 'delivered', subtotal: 70, createdAt: NOW + 10 * 86400000 }),
+    ], null, NOW + 86400000);
+    expect(r).toMatchObject({ orders: 5, newOrders: 2, completed: 1, cancelled: 1, sales: 262, delivery: 30, discounts: 8, cashCollected: 110, transfersConfirmed: 87, transfersPending: 45 });
   });
 });

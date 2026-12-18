@@ -67,7 +67,8 @@ describe('إتمام الطلب', () => {
   });
   it('يولّد رقم طلب مقروءاً', () => {
     expect(makeOrderNumber(new Date(2026, 11, 18).getTime(), 0)).toBe('TL-261218-1000');
-    expect(statusStep('shipping')).toBe(3);
+    expect(statusStep('shipping')).toBe(4);
+    expect(statusStep('ready')).toBe(3);
     expect(formatPrice(95)).toBe('95 د.ل');
   });
 });
@@ -81,7 +82,7 @@ describe('الصلاحيات', () => {
   it('من يعيّن الأدوار', () => {
     expect(canAssignRole('owner', 'customer', 'admin')).toBe(true);
     expect(canAssignRole('owner', 'customer', 'owner')).toBe(false);
-    expect(canAssignRole('admin', 'customer', 'staff')).toBe(true);
+    expect(canAssignRole('admin', 'customer', 'staff')).toBe(false); // الصلاحيات للمالك فقط
     expect(canAssignRole('admin', 'staff', 'admin')).toBe(false);
     expect(canAssignRole('admin', 'admin', 'customer')).toBe(false);
     expect(canAssignRole('staff', 'customer', 'staff')).toBe(false);

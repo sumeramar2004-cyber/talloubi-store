@@ -5,7 +5,7 @@ import { useStore } from '../lib/store';
 import { WHATSAPP } from '../lib/firebase';
 
 const LINKS: [string, string][] = [
-  ['/home', 'الرئيسية'], ['/shop', 'المتجر'], ['/account', 'حسابي'], ['/cart', 'السلة'], ['/account#orders', 'تتبع الطلب'],
+  ['/home', 'الرئيسية'], ['/shop', 'المتجر'], ['/account', 'حسابي'], ['/orders?tab=cart', 'طلبك الحالي'], ['/orders?tab=orders', 'تتبع الطلب'], ['/help', 'مركز المساعدة'],
   ['/page/privacy', 'سياسة الخصوصية'], ['/page/terms', 'الشروط والأحكام'], ['/page/returns', 'سياسة الاسترجاع'], ['/page/faq', 'الأسئلة الشائعة'],
 ];
 

@@ -1,17 +1,23 @@
 import {
-  collection, deleteDoc, doc, getDoc, getDocs, onSnapshot, orderBy, query, runTransaction, setDoc, updateDoc, where, writeBatch,
+  arrayUnion, collection, deleteDoc, doc, getDoc, getDocs, onSnapshot, orderBy, query, runTransaction, setDoc, updateDoc, where, writeBatch,
+  type WriteBatch,
 } from 'firebase/firestore';
 import {
-  createUserWithEmailAndPassword, onAuthStateChanged, sendPasswordResetEmail,
-  signInWithEmailAndPassword, signOut as fbSignOut, updateProfile,
+  createUserWithEmailAndPassword, EmailAuthProvider, onAuthStateChanged, reauthenticateWithCredential, sendPasswordResetEmail,
+  signInWithEmailAndPassword, signOut as fbSignOut, updatePassword, updateProfile,
 } from 'firebase/auth';
 import { auth, db, isConfigured } from './firebase';
 import { PREVIEW_CATEGORIES, PREVIEW_PRODUCTS } from './seed';
-import { cartSubtotal, couponDiscount, makeOrderNumber, mergeSettings, normalizeCode, orderTotal } from './logic';
+import {
+  cartSubtotal, couponDiscount, formatPrice, makeEvent, makeOrderCode, makeOrderNumber, mergeSettings, normalizeCode, orderTotal, STATUS_LABEL,
+} from './logic';
 import type {
-  BankDetails, CartLine, Category, City, Coupon, DeliveryInfo, HomeAd, Order, OrderStatus, PaymentMethod, PaymentStatus,
-  Product, Role, StockAlert, StoreSettings, UserProfile,
+  Address, AppNotification, AuditEntry, BankDetails, Broadcast, CartLine, Category, City, Coupon, CustomerNote, DeliveryInfo, HomeAd, Order,
+  OrderStatus, PaymentMethod, PaymentStatus, Perm, Product, Review, Role, StockAlert, StoreSettings, UserProfile,
 } from './types';
+
+/** من نفّذ العملية (للسجل الزمني وسجل النشاط) */
+export interface Actor { uid: string; name: string }
 
 export class StockError extends Error {
   constructor(public line: CartLine, public available: number) {
@@ -29,19 +35,56 @@ interface PreviewDb {
   categories: Category[]; products: Product[]; orders: Order[]; users: UserProfile[]; me: string | null;
   cities: City[]; ads: HomeAd[]; settings: Partial<StoreSettings> | null; bank: BankDetails | null; proofs: Record<string, string>;
   images: Record<string, string>; coupons: Coupon[]; favorites: Record<string, string[]>; alerts: StockAlert[];
+  notifications: AppNotification[]; broadcasts: Broadcast[]; reviews: Review[]; audit: AuditEntry[]; notes: Record<string, CustomerNote>;
 }
-function pdb(): PreviewDb {
+export function pdb(): PreviewDb {
   const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(LS) : null;
   // لا بيانات افتراضية للمدن أو الإعلانات أو البنك: تُضاف من لوحة الإدارة فقط
-  const empty: PreviewDb = { categories: PREVIEW_CATEGORIES, products: PREVIEW_PRODUCTS, orders: [], users: [], me: null, cities: [], ads: [], settings: null, bank: null, proofs: {}, images: {}, coupons: [], favorites: {}, alerts: [] };
+  const empty: PreviewDb = { categories: PREVIEW_CATEGORIES, products: PREVIEW_PRODUCTS, orders: [], users: [], me: null, cities: [], ads: [], settings: null, bank: null, proofs: {}, images: {}, coupons: [], favorites: {}, alerts: [], notifications: [], broadcasts: [], reviews: [], audit: [], notes: {} };
   if (raw) try { return { ...empty, ...(JSON.parse(raw) as Partial<PreviewDb>) }; } catch { /* يعاد الإنشاء */ }
   return empty;
 }
-function psave(d: PreviewDb) { localStorage.setItem(LS, JSON.stringify(d)); }
-const newId = (p: string) => `${p}${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`;
+export function psave(d: PreviewDb) { localStorage.setItem(LS, JSON.stringify(d)); window.dispatchEvent(new Event('talloubi-preview')); }
+export const newId = (p: string) => `${p}${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`;
 const authListeners = new Set<(u: UserProfile | null) => void>();
 function pme(d = pdb()) { return d.users.find((u) => u.uid === d.me) ?? null; }
 function pnotify() { const u = pme(); authListeners.forEach((f) => f(u)); }
+
+/* ------------------------------------------------------------------ */
+/* الإشعارات وسجل النشاط: تُكتب مع العملية نفسها في دفعة واحدة            */
+/* ------------------------------------------------------------------ */
+export type NotifInput = Pick<AppNotification, 'uid' | 'title' | 'body' | 'link' | 'type'>;
+export type AuditInput = Pick<AuditEntry, 'action' | 'target' | 'details'>;
+
+function notifData(n: NotifInput): Omit<AppNotification, 'id'> {
+  return { uid: n.uid, title: n.title.slice(0, 120), body: n.body.slice(0, 500), link: n.link, type: n.type, read: false, createdAt: Date.now() };
+}
+function auditData(a: Actor, x: AuditInput): Omit<AuditEntry, 'id'> {
+  return { at: Date.now(), uid: a.uid, name: (a.name || '').slice(0, 80), action: x.action.slice(0, 80), target: x.target.slice(0, 200), details: x.details.slice(0, 500) };
+}
+/** يضيف إشعاراً و/أو سجل نشاط إلى دفعة كتابة (أو إلى بيانات المعاينة) */
+function sideWrites(batch: WriteBatch | null, actor: Actor | null, opts: { notify?: NotifInput | null; audit?: AuditInput | null }, d?: PreviewDb) {
+  if (d) {
+    if (opts.notify?.uid) d.notifications.unshift({ id: newId('n'), ...notifData(opts.notify) });
+    if (opts.audit && actor) d.audit.unshift({ id: newId('a'), ...auditData(actor, opts.audit) });
+    return;
+  }
+  if (!batch || !db) return;
+  if (opts.notify?.uid) batch.set(doc(collection(db, 'notifications')), notifData(opts.notify));
+  if (opts.audit && actor) batch.set(doc(collection(db, 'auditLog')), auditData(actor, opts.audit));
+}
+
+/** يسجّل عملية إدارية منفردة في سجل النشاط (لا يُفشل العملية الأصلية إن تعذّر) */
+export async function logAudit(actor: Actor, x: AuditInput): Promise<void> {
+  if (!db) { const d = pdb(); sideWrites(null, actor, { audit: x }, d); psave(d); return; }
+  try { await setDoc(doc(collection(db, 'auditLog')), auditData(actor, x)); } catch { /* السجل لا يوقف العمل */ }
+}
+
+const orderLink = (id: string) => `/orders/${id}`;
+const STATUS_NOTIF: Partial<Record<OrderStatus, string>> = {
+  confirmed: 'تم تأكيد طلبك ✓', preparing: 'طلبك قيد التجهيز', ready: 'طلبك جاهز للشحن',
+  shipping: 'طلبك في الطريق إليك 🚚', delivered: 'تم استلام طلبك، شكراً لك 🤍',
+};
 
 /* ------------------------------------------------------------------ */
 /* الكتالوج                                                             */
@@ -198,6 +241,16 @@ export interface PlaceOrderInput {
   /** كود الخصم ('' بدون) والخصم الذي رآه العميل */
   couponCode?: string;
   discount?: number;
+  /** معرّف ثابت لمحاولة الطلب: الضغط المتكرر لا ينشئ طلباً مكرراً */
+  orderId?: string;
+  /** اسم العميل للسجل الزمني */
+  actorName?: string;
+  phone2?: string;
+}
+
+/** معرّف جديد لمحاولة طلب (يُحفظ في صفحة الإتمام لمنع التكرار) */
+export function newOrderId(): string {
+  return db ? doc(collection(db, 'orders')).id : `p${Date.now()}${Math.floor(Math.random() * 1000)}`;
 }
 
 export async function placeOrder(input: PlaceOrderInput): Promise<Order> {
@@ -215,17 +268,28 @@ export async function placeOrder(input: PlaceOrderInput): Promise<Order> {
     if (r.error) throw new CheckoutChanged(r.error);
     if (r.discount !== discount) throw new CheckoutChanged('تغيّرت قيمة الخصم، راجع الإجمالي ثم أكّد الطلب');
   };
+  const now = Date.now();
+  const phone2 = (input.phone2 ?? '').replace(/[\s-]/g, '').slice(0, 20);
   const base: Omit<Order, 'id'> = {
-    number: makeOrderNumber(), uid, lines, subtotal, delivery,
+    number: makeOrderNumber(now), code: makeOrderCode(), uid, lines, subtotal, delivery,
     payment, status: 'new' as OrderStatus,
-    hasPreorder: lines.some((l) => l.preorder), createdAt: Date.now(),
+    hasPreorder: lines.some((l) => l.preorder), createdAt: now,
     cityId, deliveryFee: fee, total: orderTotal(subtotal, fee, discount), couponCode, discount,
-    paymentStatus: payment === 'bank' && transferRef ? 'pending_review' : 'unpaid',
+    // التحويل لا يُعتبر مدفوعاً: بانتظار إثبات التحويل ثم مراجعة الإدارة
+    paymentStatus: 'unpaid',
     transferRef, hasProof: false,
+    history: [makeEvent('created', payment === 'bank' ? 'تم استلام الطلب — بانتظار إثبات التحويل' : 'تم استلام الطلب', { uid, name: input.actorName ?? delivery.name }, now)],
+    ...(phone2 ? { phone2 } : {}),
+  };
+  const welcome: NotifInput = {
+    uid, type: 'order', link: '', title: `استلمنا طلبك ${base.number}`,
+    body: payment === 'bank' ? 'أرفق صورة إثبات التحويل حتى نراجع الدفع ونؤكد طلبك.' : 'سنتواصل معك لتأكيد الطلب قريباً.',
   };
 
   if (!db) {
     const d = pdb();
+    const dup = input.orderId ? d.orders.find((o) => o.id === input.orderId) : undefined;
+    if (dup) return dup;
     const pc = couponCode ? d.coupons.find((c) => c.code === couponCode) ?? null : null;
     checkCoupon(pc);
     if (pc) pc.uses += 1;
@@ -246,12 +310,18 @@ export async function placeOrder(input: PlaceOrderInput): Promise<Order> {
       if (l.preorder) continue;
       d.products.find((p) => p.id === l.productId)!.variants.find((x) => x.id === l.variantId)!.stock -= l.qty;
     }
-    const order: Order = { id: `p${Date.now()}`, ...base };
-    d.orders.unshift(order); psave(d); return order;
+    const order: Order = { id: input.orderId ?? `p${Date.now()}`, ...base };
+    d.orders.unshift(order);
+    sideWrites(null, null, { notify: { ...welcome, link: orderLink(order.id) } }, d);
+    psave(d); return order;
   }
 
-  const orderRef = doc(collection(db, 'orders'));
+  const orderRef = input.orderId ? doc(db, 'orders', input.orderId) : doc(collection(db, 'orders'));
+  let existing: Order | null = null;
   await runTransaction(db, async (tx) => {
+    // ضغط متكرر على «تأكيد الطلب»: نرجع الطلب الموجود بدل إنشاء طلب جديد
+    const prev = await tx.get(orderRef).catch(() => null);
+    if (prev?.exists()) { existing = { id: prev.id, ...(prev.data() as Omit<Order, 'id'>) }; return; }
     // كل القراءات أولاً: المدينة، المنتجات (للتأكد من الأسعار)، المخزون
     if (cityId) {
       const c = await tx.get(doc(db!, 'cities', cityId));
@@ -281,26 +351,30 @@ export async function placeOrder(input: PlaceOrderInput): Promise<Order> {
     if (couponRef && csnap) tx.update(couponRef, { uses: ((csnap.data()!.uses as number) ?? 0) + 1, lastOrder: orderRef.id });
     tx.set(orderRef, base);
   });
+  if (existing) return existing;
+  await setDoc(doc(collection(db, 'notifications')), notifData({ ...welcome, link: orderLink(orderRef.id) })).catch(() => {});
   return { id: orderRef.id, ...base };
 }
 
 /**
- * العميل يرسل رقم الحوالة و/أو صورة الإثبات. هذا لا يجعل الطلب مدفوعاً:
- * يصبح «قيد المراجعة» حتى تتحقق الإدارة.
+ * العميل يرفق صورة إثبات الحوالة (إجباري) ورقم الحوالة (اختياري). هذا لا يجعل الطلب مدفوعاً:
+ * يصبح «قيد مراجعة التحويل» حتى تتحقق الإدارة من وصول المبلغ.
  */
-export async function submitPayment(order: Order, transferRef: string, proof: string | null): Promise<Partial<Order>> {
+export async function submitPayment(order: Order, transferRef: string, proof: string | null, actor: Actor): Promise<Partial<Order>> {
   const ref = transferRef.trim().slice(0, 64);
-  if (!ref && !proof && !order.hasProof) throw new Error('اكتب رقم الحوالة أو أرفق صورة الإثبات');
-  const patch = { transferRef: ref, hasProof: !!proof || !!order.hasProof, paymentStatus: 'pending_review' as PaymentStatus };
+  if (!proof && !order.hasProof) throw new Error('أرفق صورة إثبات التحويل');
+  const ev = makeEvent('proof', ref ? `أرفق العميل إثبات التحويل (رقم الحوالة ${ref})` : 'أرفق العميل إثبات التحويل', actor);
+  const patch: Partial<Order> = { transferRef: ref, hasProof: true, paymentStatus: 'pending_review' };
   if (!db) {
     const d = pdb(); const o = d.orders.find((x) => x.id === order.id);
-    if (o) Object.assign(o, patch); if (proof) d.proofs[order.id] = proof; psave(d); return patch;
+    if (o) Object.assign(o, patch, { history: [...(o.history ?? []), ev] }); if (proof) d.proofs[order.id] = proof; psave(d);
+    return { ...patch, history: [...(order.history ?? []), ev] };
   }
   const batch = writeBatch(db);
   if (proof) batch.set(doc(db, 'paymentProofs', order.id), { uid: order.uid, image: proof, createdAt: Date.now() });
-  batch.update(doc(db, 'orders', order.id), patch);
+  batch.update(doc(db, 'orders', order.id), { ...patch, history: arrayUnion(ev) });
   await batch.commit();
-  return patch;
+  return { ...patch, history: [...(order.history ?? []), ev] };
 }
 
 export async function getProof(orderId: string): Promise<string | null> {
@@ -309,19 +383,52 @@ export async function getProof(orderId: string): Promise<string | null> {
   return snap.exists() ? (snap.data().image as string) : null;
 }
 
-/** للمدير فما فوق: قبول أو رفض الدفع */
-export async function reviewPayment(orderId: string, paymentStatus: PaymentStatus, paymentNote: string): Promise<void> {
-  const patch = { paymentStatus, paymentNote: paymentNote.trim().slice(0, 280) };
-  if (!db) { const d = pdb(); const o = d.orders.find((x) => x.id === orderId); if (o) Object.assign(o, patch); psave(d); return; }
-  await updateDoc(doc(db, 'orders', orderId), patch);
+/** صلاحية التحويلات: قبول (تأكيد وصول المبلغ) أو رفض الإثبات مع السبب. يُسجَّل من أكّد ومتى. */
+export async function reviewPayment(o: Order, paymentStatus: PaymentStatus, paymentNote: string, actor: Actor): Promise<Partial<Order>> {
+  const note = paymentNote.trim().slice(0, 280);
+  const paid = paymentStatus === 'paid';
+  const text = paid ? `تم تأكيد وصول المبلغ (${actor.name || 'الإدارة'})` : paymentStatus === 'rejected' ? `رُفض إثبات التحويل${note ? `: ${note}` : ''}` : 'أُعيدت حالة الدفع للمراجعة';
+  const ev = makeEvent('payment', text, actor);
+  const patch: Partial<Order> = { paymentStatus, paymentNote: note };
+  if (paid) Object.assign(patch, { paidAt: Date.now(), paidBy: actor.uid, paidByName: actor.name.slice(0, 80) });
+  if (paid && o.status === 'new') patch.status = 'confirmed';
+  const notify: NotifInput | null = o.uid && (paid || paymentStatus === 'rejected') ? {
+    uid: o.uid, type: 'payment', link: orderLink(o.id),
+    title: paid ? `تم تأكيد الدفع لطلبك ${o.number} ✓` : `يلزم إعادة إرسال إثبات التحويل لطلبك ${o.number}`,
+    body: paid ? 'وصلنا المبلغ، وسنبدأ تجهيز طلبك.' : note || 'راجع بيانات الحوالة وأرفق الإثبات مرة أخرى.',
+  } : null;
+  const audit: AuditInput = { action: paid ? 'تأكيد دفع' : paymentStatus === 'rejected' ? 'رفض إثبات تحويل' : 'تعديل حالة الدفع', target: `طلب ${o.number}`, details: note };
+  if (!db) {
+    const d = pdb(); const x = d.orders.find((y) => y.id === o.id);
+    if (x) Object.assign(x, patch, { history: [...(x.history ?? []), ev] });
+    sideWrites(null, actor, { notify, audit }, d); psave(d);
+    return { ...patch, history: [...(o.history ?? []), ev] };
+  }
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'orders', o.id), { ...patch, history: arrayUnion(ev) });
+  sideWrites(batch, actor, { notify, audit });
+  await batch.commit();
+  return { ...patch, history: [...(o.history ?? []), ev] };
 }
 
-/** للمدير فما فوق: تحديد سعر التوصيل لطلب (مثلاً «مدينة أخرى») — يُحفظ داخل الطلب */
-export async function setOrderFee(o: Order, fee: number | null): Promise<Partial<Order>> {
-  const patch = { deliveryFee: fee, total: orderTotal(o.subtotal, fee, o.discount ?? 0) };
-  if (!db) { const d = pdb(); const x = d.orders.find((y) => y.id === o.id); if (x) Object.assign(x, patch); psave(d); return patch; }
-  await updateDoc(doc(db, 'orders', o.id), patch);
-  return patch;
+/** تحديد سعر التوصيل لطلب (مثلاً «مدينة أخرى») — يُحفظ داخل الطلب */
+export async function setOrderFee(o: Order, fee: number | null, actor: Actor): Promise<Partial<Order>> {
+  const ev = makeEvent('fee', fee === null ? 'أُزيل سعر التوصيل' : `حُدِّد سعر التوصيل: ${formatPrice(fee)}`, actor);
+  const patch: Partial<Order> = { deliveryFee: fee, total: orderTotal(o.subtotal, fee, o.discount ?? 0) };
+  const notify: NotifInput | null = o.uid && fee !== null ? {
+    uid: o.uid, type: 'order', link: orderLink(o.id), title: `تحدّد سعر التوصيل لطلبك ${o.number}`,
+    body: `سعر التوصيل ${formatPrice(fee)} — الإجمالي ${formatPrice(patch.total ?? 0)}`,
+  } : null;
+  if (!db) {
+    const d = pdb(); const x = d.orders.find((y) => y.id === o.id);
+    if (x) Object.assign(x, patch, { history: [...(x.history ?? []), ev] }); sideWrites(null, actor, { notify }, d); psave(d);
+    return { ...patch, history: [...(o.history ?? []), ev] };
+  }
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'orders', o.id), { ...patch, history: arrayUnion(ev) });
+  sideWrites(batch, actor, { notify, audit: { action: 'تحديد سعر التوصيل', target: `طلب ${o.number}`, details: fee === null ? '' : formatPrice(fee) } });
+  await batch.commit();
+  return { ...patch, history: [...(o.history ?? []), ev] };
 }
 
 export async function myOrders(uid: string): Promise<Order[]> {
@@ -337,10 +444,26 @@ export async function allOrders(): Promise<Order[]> {
   return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Order, 'id'>) }));
 }
 
-export async function setOrderStatus(id: string, status: OrderStatus): Promise<void> {
+/** تغيير حالة الطلب يدوياً + السجل الزمني + إشعار العميل */
+export async function setOrderStatus(o: Order, status: OrderStatus, actor: Actor): Promise<Partial<Order>> {
   if (status === 'cancelled') throw new Error('استخدم زر إلغاء الطلب');
-  if (!db) { const d = pdb(); const o = d.orders.find((x) => x.id === id); if (o) o.status = status; psave(d); return; }
-  await updateDoc(doc(db, 'orders', id), { status });
+  if (o.status === 'cancelled') throw new Error('لا يمكن تغيير حالة طلب ملغي');
+  if (status === o.status) return {};
+  const ev = makeEvent('status', `${STATUS_LABEL[o.status]} ← ${STATUS_LABEL[status]}`, actor);
+  const patch: Partial<Order> = { status };
+  const title = STATUS_NOTIF[status];
+  const notify: NotifInput | null = o.uid && title ? { uid: o.uid, type: 'order', link: orderLink(o.id), title: `${title} — ${o.number}`, body: `حالة طلبك الآن: ${STATUS_LABEL[status]}` } : null;
+  const audit: AuditInput = { action: 'تغيير حالة طلب', target: `طلب ${o.number}`, details: `${STATUS_LABEL[o.status]} ← ${STATUS_LABEL[status]}` };
+  if (!db) {
+    const d = pdb(); const x = d.orders.find((y) => y.id === o.id);
+    if (x) Object.assign(x, patch, { history: [...(x.history ?? []), ev] }); sideWrites(null, actor, { notify, audit }, d); psave(d);
+    return { ...patch, history: [...(o.history ?? []), ev] };
+  }
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'orders', o.id), { status, history: arrayUnion(ev) });
+  sideWrites(batch, actor, { notify, audit });
+  await batch.commit();
+  return { ...patch, history: [...(o.history ?? []), ev] };
 }
 
 export async function getOrder(id: string): Promise<Order | null> {
@@ -349,42 +472,96 @@ export async function getOrder(id: string): Promise<Order | null> {
   return snap.exists() ? ({ id: snap.id, ...(snap.data() as Omit<Order, 'id'>) }) : null;
 }
 
+/** يجمع كميات الطلب لكل لون */
+function orderQty(lines: CartLine[]): Map<string, number> {
+  const qty = new Map<string, number>();
+  for (const l of lines.filter((x) => !x.preorder)) qty.set(stockId(l.productId, l.variantId), (qty.get(stockId(l.productId, l.variantId)) ?? 0) + l.qty);
+  return qty;
+}
+/** هل ما زالت كميات الطلب محجوزة (لم تُعد للمخزون)؟ */
+const holdsStock = (o: Pick<Order, 'status' | 'restocked'>) => o.status !== 'cancelled' || o.restocked === false;
+
 /**
- * الموظف فما فوق: إلغاء الطلب وإعادة الكميات للمخزون في معاملة واحدة.
- * يُستخدم أيضاً لإعادة مخزون طلب ألغاه العميل (restocked=false).
+ * إلغاء الطلب من الإدارة مع ذكر السبب، وإعادة الكميات للمخزون مرة واحدة فقط في معاملة واحدة.
+ * يُستخدم أيضاً لإعادة مخزون طلب قديم ألغاه العميل (restocked=false) — بدون سبب.
  */
-export async function cancelAndRestock(o: Order): Promise<Partial<Order>> {
-  if (o.status === 'cancelled' && o.restocked !== false) return {};
-  const patch: Partial<Order> = { status: 'cancelled', restocked: true, cancelledBy: o.cancelledBy ?? 'admin' };
-  const stockLines = o.lines.filter((l) => !l.preorder);
+export async function cancelAndRestock(o: Order, reason: string, actor: Actor): Promise<Partial<Order>> {
+  if (!holdsStock(o)) return {};
+  const already = o.status === 'cancelled';
+  const why = reason.trim().slice(0, 280);
+  if (!already && why.length < 2) throw new Error('اكتب سبب الإلغاء');
+  if (o.status === 'delivered') throw new Error('الطلب المستلم لا يُلغى');
+  const ev = makeEvent('cancel', `أُلغي الطلب: ${why}`, actor);
+  const patch: Partial<Order> = already
+    ? { restocked: true }
+    : { status: 'cancelled', restocked: true, cancelledBy: 'admin', cancelReason: why };
+  const notify: NotifInput | null = !already && o.uid ? { uid: o.uid, type: 'order', link: orderLink(o.id), title: `أُلغي طلبك ${o.number}`, body: why } : null;
+  const audit: AuditInput = already
+    ? { action: 'إعادة مخزون طلب ملغي', target: `طلب ${o.number}`, details: '' }
+    : { action: 'إلغاء طلب', target: `طلب ${o.number}`, details: why };
   if (!db) {
     const d = pdb(); const x = d.orders.find((y) => y.id === o.id);
-    for (const l of stockLines) { const v = d.products.find((p) => p.id === l.productId)?.variants.find((y) => y.id === l.variantId); if (v) v.stock += l.qty; }
-    if (x) Object.assign(x, patch); psave(d); return patch;
+    for (const [sid, q] of orderQty(o.lines)) {
+      const [pid, vid] = sid.split('__'); const v = d.products.find((p) => p.id === pid)?.variants.find((y) => y.id === vid); if (v) v.stock += q;
+    }
+    if (x) Object.assign(x, patch, already ? {} : { history: [...(x.history ?? []), ev] });
+    sideWrites(null, actor, { notify, audit }, d); psave(d);
+    return already ? patch : { ...patch, history: [...(o.history ?? []), ev] };
   }
   await runTransaction(db, async (tx) => {
     const ref = doc(db!, 'orders', o.id);
     const cur = await tx.get(ref);
     const c = cur.data() as Order | undefined;
     if (!c) throw new Error('الطلب غير موجود');
-    if (c.status === 'cancelled' && c.restocked !== false) throw new Error('الطلب ملغي وأُعيد مخزونه من قبل');
-    // نجمع الكميات لكل لون، ثم نقرأ ونحدّث
-    const qty = new Map<string, number>();
-    for (const l of c.lines.filter((x) => !x.preorder)) qty.set(stockId(l.productId, l.variantId), (qty.get(stockId(l.productId, l.variantId)) ?? 0) + l.qty);
+    if (!holdsStock(c)) throw new Error('الطلب ملغي وأُعيد مخزونه من قبل');
+    const qty = orderQty(c.lines);
     const ids = [...qty.keys()];
     const snaps = await Promise.all(ids.map((id) => tx.get(doc(db!, 'stock', id))));
     snaps.forEach((s, i) => { if (s.exists()) tx.update(s.ref, { qty: ((s.data().qty as number) ?? 0) + qty.get(ids[i])!, lastOrder: null }); });
-    tx.update(ref, { status: 'cancelled', restocked: true, cancelledBy: c.cancelledBy ?? 'admin' });
+    tx.update(ref, c.status === 'cancelled' ? { restocked: true } : { ...patch, history: arrayUnion(ev) });
   });
-  return patch;
+  const batch = writeBatch(db);
+  sideWrites(batch, actor, { notify, audit });
+  await batch.commit().catch(() => {});
+  return already ? patch : { ...patch, history: [...(o.history ?? []), ev] };
 }
 
-/** العميل يلغي طلبه قبل التأكيد. إعادة المخزون تتم تلقائياً عند فتح الإدارة للوحة الطلبات. */
-export async function customerCancel(o: Order): Promise<Partial<Order>> {
-  const patch: Partial<Order> = { status: 'cancelled', restocked: false, cancelledBy: 'customer' };
-  if (!db) { return cancelAndRestock({ ...o, cancelledBy: 'customer' }); }
-  await updateDoc(doc(db, 'orders', o.id), patch);
-  return patch;
+/** حذف طلب نهائياً (مع إعادة كمياته للمخزون إن لم تُعد، وحذف صورة الإثبات) */
+export async function deleteOrder(o: Order, actor: Actor): Promise<void> {
+  const audit: AuditInput = { action: 'حذف طلب', target: `طلب ${o.number}`, details: `${o.delivery.name} · ${formatPrice(o.total ?? o.subtotal)}` };
+  if (!db) {
+    const d = pdb();
+    if (holdsStock(o)) for (const [sid, q] of orderQty(o.lines)) {
+      const [pid, vid] = sid.split('__'); const v = d.products.find((p) => p.id === pid)?.variants.find((y) => y.id === vid); if (v) v.stock += q;
+    }
+    d.orders = d.orders.filter((x) => x.id !== o.id); delete d.proofs[o.id];
+    sideWrites(null, actor, { audit }, d); psave(d); return;
+  }
+  if (holdsStock(o)) {
+    await runTransaction(db, async (tx) => {
+      const ref = doc(db!, 'orders', o.id);
+      const cur = await tx.get(ref);
+      const c = cur.data() as Order | undefined;
+      if (!c) return;
+      const qty = holdsStock(c) ? orderQty(c.lines) : new Map<string, number>();
+      const ids = [...qty.keys()];
+      const snaps = await Promise.all(ids.map((id) => tx.get(doc(db!, 'stock', id))));
+      snaps.forEach((s, i) => { if (s.exists()) tx.update(s.ref, { qty: ((s.data().qty as number) ?? 0) + qty.get(ids[i])!, lastOrder: null }); });
+      tx.delete(ref);
+    });
+  } else await deleteDoc(doc(db, 'orders', o.id));
+  if (o.hasProof) await deleteDoc(doc(db, 'paymentProofs', o.id)).catch(() => {});
+  await logAudit(actor, audit);
+}
+
+/** متابعة مباشرة لطلبات العميل (صفحة «طلباتي» والتتبع) */
+export function watchMyOrders(uid: string, cb: (orders: Order[]) => void, onError?: (e: unknown) => void): () => void {
+  if (!db) {
+    const tick = () => cb(pdb().orders.filter((o) => o.uid === uid)); tick();
+    const t = window.setInterval(tick, 4000); return () => window.clearInterval(t);
+  }
+  return onSnapshot(query(collection(db, 'orders'), where('uid', '==', uid)),
+    (snap) => cb(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Order, 'id'>) })).sort((a, b) => b.createdAt - a.createdAt)), onError);
 }
 
 /** متابعة مباشرة للطلبات (للموظف فما فوق). في وضع المعاينة: تحديث كل 4 ثوانٍ */
@@ -513,7 +690,9 @@ export function onUser(cb: (u: UserProfile | null) => void): () => void {
     // إن لم يوجد ملف المستخدم، تطلب الواجهة إكمال البيانات (الاسم والهاتف والمدينة) قبل إنشائه
     cb({
       uid: u.uid, email: u.email ?? '', name: data?.name ?? u.displayName ?? '', phone: data?.phone || undefined,
-      city: data?.city || undefined, cityId: data?.cityId ?? null, role: (data?.role as Role) ?? 'customer', hasProfile: !!data,
+      phone2: data?.phone2 || undefined, city: data?.city || undefined, cityId: data?.cityId ?? null,
+      role: (data?.role as Role) ?? 'customer', perms: data?.perms, addresses: data?.addresses ?? [], defaultAddress: data?.defaultAddress ?? '',
+      banned: data?.banned === true, createdAt: data?.createdAt, hasProfile: !!data,
     });
   };
   const unsub = onAuthStateChanged(auth, load);
@@ -534,18 +713,40 @@ export function profileIncomplete(u: UserProfile): boolean {
   return u.hasProfile === false || !u.phone || !u.city;
 }
 
-export interface ProfileInput { name: string; phone: string; city: string; cityId: string | null }
+export interface ProfileInput { name: string; phone: string; phone2?: string; city: string; cityId: string | null }
 
 /** إنشاء ملف المستخدم إن لم يوجد، أو تحديث بياناته (لا يمس الدور أبداً) */
 export async function saveProfile(u: UserProfile, p: ProfileInput): Promise<void> {
-  const data = { name: p.name.trim(), phone: p.phone.replace(/[\s-]/g, ''), city: p.city.trim(), cityId: p.cityId };
+  const data = { name: p.name.trim(), phone: p.phone.replace(/[\s-]/g, ''), phone2: (p.phone2 ?? '').replace(/[\s-]/g, ''), city: p.city.trim(), cityId: p.cityId };
   if (!db) {
     const d = pdb(); const x = d.users.find((y) => y.uid === u.uid);
     if (x) Object.assign(x, data); psave(d); pnotify(); return;
   }
-  if (u.hasProfile === false) await setDoc(doc(db, 'users', u.uid), { email: u.email, ...data, role: 'customer' });
+  if (u.hasProfile === false) await setDoc(doc(db, 'users', u.uid), { email: u.email, ...data, role: 'customer', createdAt: Date.now() });
   else await updateDoc(doc(db, 'users', u.uid), data);
   await refreshUser();
+}
+
+/** حفظ عناوين التوصيل (حتى 10) والعنوان الافتراضي */
+export async function saveAddresses(u: UserProfile, addresses: Address[], defaultAddress: string): Promise<void> {
+  const clean = addresses.slice(0, 10).map((a) => ({
+    id: a.id, label: a.label.trim().slice(0, 40), name: a.name.trim().slice(0, 80), phone: a.phone.replace(/[\s-]/g, '').slice(0, 20),
+    cityId: a.cityId, city: a.city.trim().slice(0, 60), address: a.address.trim().slice(0, 500), notes: a.notes.trim().slice(0, 300),
+  }));
+  const def = clean.some((a) => a.id === defaultAddress) ? defaultAddress : (clean[0]?.id ?? '');
+  if (!db) { const d = pdb(); const x = d.users.find((y) => y.uid === u.uid); if (x) Object.assign(x, { addresses: clean, defaultAddress: def }); psave(d); pnotify(); return; }
+  await updateDoc(doc(db, 'users', u.uid), { addresses: clean, defaultAddress: def });
+  await refreshUser();
+}
+
+/** تغيير كلمة المرور (يتطلب كلمة المرور الحالية) */
+export async function changePassword(current: string, next: string): Promise<void> {
+  if (next.length < 6) throw new Error('كلمة المرور الجديدة قصيرة (6 أحرف على الأقل)');
+  if (!auth) return;
+  const u = auth.currentUser;
+  if (!u?.email) throw new Error('سجّل دخولك أولاً');
+  await reauthenticateWithCredential(u, EmailAuthProvider.credential(u.email, current));
+  await updatePassword(u, next);
 }
 
 export async function signIn(email: string, password: string): Promise<void> {
@@ -566,13 +767,13 @@ export async function signUp(f: SignUpInput): Promise<void> {
     if (d.users.some((x) => x.email === e)) throw new Error('البريد مستخدم من قبل');
     // في وضع المعاينة فقط: أول حساب يُنشأ يكون «المالك» لتجربة لوحة الإدارة
     const role: Role = d.users.length === 0 ? 'owner' : 'customer';
-    const u: UserProfile = { uid: `u${Date.now()}`, email: e, ...profile, role, hasProfile: true };
+    const u: UserProfile = { uid: `u${Date.now()}`, email: e, ...profile, role, hasProfile: true, createdAt: Date.now() };
     d.users.push(u); d.me = u.uid; psave(d); pnotify(); return;
   }
   const cred = await createUserWithEmailAndPassword(auth, f.email.trim(), f.password);
   await updateProfile(cred.user, { displayName: profile.name });
   // قواعد الأمان تسمح فقط بإنشاء ملف بدور customer ومع الحقول الإجبارية
-  await setDoc(doc(db, 'users', cred.user.uid), { email: f.email.trim(), ...profile, role: 'customer' });
+  await setDoc(doc(db, 'users', cred.user.uid), { email: f.email.trim(), ...profile, role: 'customer', createdAt: Date.now() });
   // مستمع الحساب قد يكون قرأ الملف قبل إنشائه: نعيد القراءة
   await refreshUser();
 }
@@ -593,13 +794,21 @@ export async function listUsers(): Promise<UserProfile[]> {
   return snap.docs.map((d) => ({ uid: d.id, ...(d.data() as Omit<UserProfile, 'uid'>) }));
 }
 
-export async function setRole(uid: string, role: Role): Promise<void> {
-  if (!db) { const d = pdb(); const u = d.users.find((x) => x.uid === uid); if (u) u.role = role; psave(d); pnotify(); return; }
-  await updateDoc(doc(db, 'users', uid), { role });
+/** للمالك فقط: دور المستخدم وصلاحياته (null = صلاحيات الدور الافتراضية) */
+export async function setTeam(target: UserProfile, role: Role, perms: Perm[] | null, actor: Actor): Promise<void> {
+  if (role === 'owner') throw new Error('لا يمكن تعيين مالك آخر');
+  const data: Record<string, unknown> = { role, perms: role === 'customer' ? [] : (perms ?? []) };
+  const audit: AuditInput = { action: 'تعديل صلاحيات', target: target.email || target.name, details: `${role}${perms ? ` · ${perms.join('، ')}` : ''}` };
+  if (!db) { const d = pdb(); const u = d.users.find((x) => x.uid === target.uid); if (u) Object.assign(u, data); sideWrites(null, actor, { audit }, d); psave(d); pnotify(); return; }
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'users', target.uid), data);
+  sideWrites(batch, actor, { audit });
+  await batch.commit();
 }
 
 export function authErrorMessage(e: unknown): string {
   const code = (e as { code?: string })?.code ?? '';
+  if (code.includes('requires-recent-login')) return 'سجّل الخروج ثم الدخول من جديد وأعد المحاولة';
   if (code.includes('invalid-credential') || code.includes('wrong-password') || code.includes('user-not-found')) return 'البريد أو كلمة المرور غير صحيحة';
   if (code.includes('email-already-in-use')) return 'البريد مستخدم من قبل';
   if (code.includes('weak-password')) return 'كلمة المرور قصيرة (6 أحرف على الأقل)';

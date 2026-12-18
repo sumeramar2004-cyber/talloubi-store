@@ -1,0 +1,60 @@
+name: Encrypted Firestore backup
+
+# نسخة احتياطية يومية مشفرة (مجانية): تُقرأ بيانات Firestore بحساب الخدمة وتُشفَّر بكلمة مرور،
+# وتُحفظ كملف Artifact لمدة 90 يوماً. لا تُرفع أي بيانات غير مشفرة.
+# يحتاج سرّين في المستودع: FIREBASE_SERVICE_ACCOUNT (موجود) و BACKUP_PASSWORD (كلمة مرور قوية تحفظها عندك).
+# الاستعادة: نزّل الملف من صفحة Actions ← لوحة الإدارة ← النسخ الاحتياطي ← استعادة.
+
+on:
+  schedule:
+    - cron: '17 1 * * *' # يومياً 03:17 بتوقيت ليبيا
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    env:
+      SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+      BACKUP_PASSWORD: ${{ secrets.BACKUP_PASSWORD }}
+    steps:
+      - name: Check secrets
+        id: creds
+        run: |
+          if [ -z "$SA" ] || [ -z "$BACKUP_PASSWORD" ]; then
+            echo "::notice::FIREBASE_SERVICE_ACCOUNT or BACKUP_PASSWORD is not set; skipping backup."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.creds.outputs.ok == 'true'
+        with:
+          sparse-checkout: scripts
+      - uses: actions/setup-node@v4
+        if: steps.creds.outputs.ok == 'true'
+        with:
+          node-version: 22
+      - name: Backup
+        if: steps.creds.outputs.ok == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/bk" && cd "$RUNNER_TEMP/bk"
+          npm init -y >/dev/null && npm i --no-audit --no-fund firebase-admin@13 >/dev/null
+          cp "$GITHUB_WORKSPACE"/scripts/backup*.mjs .
+          printf '%s' "$SA" > sa.json
+          echo "STAMP=$(date -u +%Y-%m-%d-%H%M)" >> "$GITHUB_ENV"
+          GOOGLE_APPLICATION_CREDENTIALS=sa.json FIREBASE_PROJECT=talloubi-new OUT="$GITHUB_WORKSPACE/talloubi-backup.json" node backup.mjs
+          rm -f sa.json
+      - uses: actions/upload-artifact@v4
+        if: steps.creds.outputs.ok == 'true'
+        with:
+          name: talloubi-backup-${{ env.STAMP }}
+          path: talloubi-backup.json
+          retention-days: 90
+          if-no-files-found: error

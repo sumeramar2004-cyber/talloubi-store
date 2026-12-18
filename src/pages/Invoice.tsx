@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import { Icon } from '../components/Icon';
 import { authErrorMessage, getOrder } from '../lib/api';
-import { formatPrice, PAYMENT_LABEL, PAYMENT_STATUS_LABEL, paymentStatusOf, STATUS_LABEL, hasRole } from '../lib/logic';
+import { formatPrice, PAYMENT_LABEL, PAYMENT_STATUS_LABEL, paymentStatusOf, STATUS_LABEL, invoiceAvailable, can } from '../lib/logic';
 import { useStore } from '../lib/store';
 import type { Order } from '../lib/types';
 
@@ -19,10 +19,14 @@ export function Invoice() {
 
   if (!authReady) return <div className="invoice-page"><div className="skel tall" /></div>;
   if (!user) return <Navigate to={`/login?next=/invoice/${id}`} replace />;
-  const back = hasRole(user.role, 'staff') ? '/admin' : '/account';
+  const isStaff = can(user, 'orders') || can(user, 'payments');
+  const back = isStaff ? '/admin' : `/orders/${id}`;
   if (o === undefined) return <div className="invoice-page"><div className="skel tall" /></div>;
   if (!o) return <div className="invoice-page"><p className="alert">{err ?? 'الطلب غير موجود'}</p><Link to={back}>رجوع</Link></div>;
 
+  if (!invoiceAvailable(o, isStaff)) return (
+    <div className="invoice-page"><p className="alert">الفاتورة تصبح متاحة للطباعة بعد استلام الطلب («تم الاستلام»).</p><Link to={back} className="btn btn-outline btn-sm">رجوع للطلب</Link></div>
+  );
   const ps = paymentStatusOf(o);
   return (
     <div className="invoice-page">
@@ -35,7 +39,7 @@ export function Invoice() {
           <img src="./brand/logo.webp" alt="طلوبي" />
           <div>
             <h1>فاتورة طلب</h1>
-            <p dir="ltr">#{o.number}</p>
+            <p dir="ltr">#{o.number}{o.code ? ` · ${o.code}` : ''}</p>
             <p>{new Date(o.createdAt).toLocaleString('ar-LY', { dateStyle: 'medium', timeStyle: 'short' })}</p>
           </div>
         </header>
@@ -43,7 +47,7 @@ export function Invoice() {
           <div>
             <h2>التوصيل إلى</h2>
             <p><strong>{o.delivery.name}</strong></p>
-            <p dir="ltr" className="ltr-right">{o.delivery.phone}</p>
+            <p dir="ltr" className="ltr-right">{o.delivery.phone}{o.phone2 ? ` · ${o.phone2}` : ''}</p>
             <p>{o.delivery.city} — {o.delivery.address}</p>
             {o.delivery.notes && <p>ملاحظات: {o.delivery.notes}</p>}
           </div>
@@ -52,6 +56,7 @@ export function Invoice() {
             <p>الحالة: {STATUS_LABEL[o.status]}</p>
             <p>الدفع: {PAYMENT_LABEL[o.payment] ?? o.payment} · {PAYMENT_STATUS_LABEL[ps]}</p>
             {o.transferRef && <p>رقم الحوالة: <span dir="ltr">{o.transferRef}</span></p>}
+            {o.paidAt && <p>تأكيد الدفع: {new Date(o.paidAt).toLocaleString('ar-LY', { dateStyle: 'medium', timeStyle: 'short' })}</p>}
           </div>
         </section>
         <table className="inv-table">

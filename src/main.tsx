@@ -11,9 +11,12 @@ import { Home } from './pages/Home';
 import { Categories } from './pages/Categories';
 import { Shop } from './pages/Shop';
 import { ProductPage } from './pages/Product';
-import { Cart } from './pages/Cart';
 import { Checkout } from './pages/Checkout';
-import { Account, Login, OrderDone } from './pages/Account';
+import { Account, Login } from './pages/Account';
+import { MyOrders, OrderDetail, OrderDone } from './pages/Orders';
+import { Addresses, MyReviewsPage, PasswordPage } from './pages/AccountPages';
+import { Notifications } from './pages/Notifications';
+import { Help } from './pages/Help';
 import { Admin } from './pages/Admin';
 import { InfoPage } from './pages/InfoPage';
 import { Favorites } from './pages/Favorites';
@@ -38,7 +41,14 @@ createRoot(document.getElementById('root')!).render(
             <Route path="/shop" element={<Shop />} />
             <Route path="/preorders" element={<Shop preorderOnly />} />
             <Route path="/product/:id" element={<ProductPage />} />
-            <Route path="/cart" element={<Cart />} />
+            <Route path="/cart" element={<Navigate to="/orders?tab=cart" replace />} />
+            <Route path="/orders" element={<MyOrders />} />
+            <Route path="/orders/:id" element={<OrderDetail />} />
+            <Route path="/notifications" element={<Notifications />} />
+            <Route path="/help" element={<Help />} />
+            <Route path="/account/addresses" element={<Addresses />} />
+            <Route path="/account/password" element={<PasswordPage />} />
+            <Route path="/account/reviews" element={<MyReviewsPage />} />
             <Route path="/checkout" element={<Checkout />} />
             <Route path="/login" element={<Login />} />
             <Route path="/account" element={<Account />} />

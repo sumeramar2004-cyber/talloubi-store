@@ -19,8 +19,13 @@ export interface ProductVariant {
   hex?: string;
   /** صورة هذا اللون (اختياري) — يعرضها معرض الصور عند اختيار اللون */
   image?: string;
+  /** مقاس أو خيار إضافي (اختياري) */
+  size?: string;
   stock: number;
 }
+
+/** مواصفة منتج: «المقاس» ← «13 إنش» */
+export interface ProductSpec { k: string; v: string }
 
 export interface Product {
   id: string;
@@ -36,6 +41,10 @@ export interface Product {
   /** مدة التوفر المتوقعة للحجز المسبق */
   preorderEta?: string;
   compatibleWith?: string;
+  /** مواصفات المنتج (اختياري) */
+  specs?: ProductSpec[];
+  /** منتج مقترح: يظهر في «قد يعجبك أيضاً» */
+  suggested?: boolean;
   active: boolean;
   createdAt: number;
 }
@@ -51,7 +60,18 @@ export interface CartLine {
   preorder: boolean;
 }
 
-export type OrderStatus = 'new' | 'confirmed' | 'preparing' | 'shipping' | 'delivered' | 'cancelled';
+/** new: بانتظار التأكيد · ready: جاهز للشحن · shipping: في الطريق · delivered: تم الاستلام */
+export type OrderStatus = 'new' | 'confirmed' | 'preparing' | 'ready' | 'shipping' | 'delivered' | 'cancelled';
+
+/** حدث في السجل الزمني للطلب — يُضاف فقط ولا يُعدَّل */
+export interface OrderEvent {
+  at: number;
+  /** created · status · payment · proof · fee · cancel · note */
+  type: 'created' | 'status' | 'payment' | 'proof' | 'fee' | 'cancel' | 'note';
+  text: string;
+  by: string;
+  byName: string;
+}
 
 export interface DeliveryInfo {
   name: string;
@@ -94,6 +114,17 @@ export interface Order {
   /** عند الإلغاء: هل أُعيدت الكميات للمخزون؟ (false = بانتظار الإعادة) */
   restocked?: boolean;
   cancelledBy?: 'customer' | 'admin';
+  cancelReason?: string;
+  /** كود قصير فريد للطلب (يظهر في الفاتورة وصفحة النجاح) */
+  code?: string;
+  /** السجل الزمني الكامل للطلب */
+  history?: OrderEvent[];
+  /** من أكّد الدفع ومتى */
+  paidAt?: number | null;
+  paidBy?: string;
+  paidByName?: string;
+  /** رقم هاتف إضافي للتوصيل */
+  phone2?: string;
 }
 
 export type CouponType = 'percent' | 'fixed';
@@ -128,14 +159,38 @@ export interface StockAlert {
   createdAt: number;
 }
 
+/** صلاحيات المسؤولين والموظفين (المالك يملكها كلها) */
+export type Perm = 'orders' | 'payments' | 'products' | 'stock' | 'customers' | 'marketing' | 'settings' | 'reports';
+
+/** عنوان توصيل محفوظ */
+export interface Address {
+  id: string;
+  label: string;
+  name: string;
+  phone: string;
+  cityId: string | null;
+  city: string;
+  address: string;
+  notes: string;
+}
+
 export interface UserProfile {
   uid: string;
   email: string;
   name: string;
   phone?: string;
+  /** رقم إضافي */
+  phone2?: string;
   city?: string;
   cityId?: string | null;
   role: Role;
+  /** صلاحيات المسؤول/الموظف (إن لم تُحدَّد تُستخدم صلاحيات الدور الافتراضية) */
+  perms?: Perm[];
+  addresses?: Address[];
+  defaultAddress?: string;
+  /** محظور من الطلب */
+  banned?: boolean;
+  createdAt?: number;
   /** false إذا لم يُنشأ ملف المستخدم في قاعدة البيانات بعد */
   hasProfile?: boolean;
 }
@@ -157,7 +212,13 @@ export interface StoreSettings {
   about: string;
   deliveryNote: string;
   pages: { privacy: string; terms: string; returns: string; faq: string };
+  /** الأسئلة الشائعة في مركز المساعدة */
+  faqs: FaqItem[];
+  /** نصوص الصفحة الرئيسية (فارغ = النص الافتراضي) */
+  home: { title: string; subtitle: string };
 }
+
+export interface FaqItem { q: string; a: string }
 
 /** بيانات الحساب المصرفي (settings/bank) — يقرأها المسجّلون ويعدّلها المالك فقط */
 export interface BankDetails {
@@ -187,3 +248,55 @@ export interface HomeAd {
   endAt: number | null;
   createdAt: number;
 }
+
+/** إشعار لعميل — notifications/{id} */
+export interface AppNotification {
+  id: string;
+  uid: string;
+  title: string;
+  body: string;
+  /** رابط داخلي يبدأ بـ / */
+  link: string;
+  type: 'order' | 'payment' | 'promo' | 'product' | 'stock';
+  read: boolean;
+  createdAt: number;
+}
+
+/** إشعار تسويقي عام لكل العملاء — broadcasts/{id} */
+export interface Broadcast {
+  id: string;
+  title: string;
+  body: string;
+  link: string;
+  type: 'promo' | 'product';
+  /** وقت الظهور (يمكن جدولته) */
+  at: number;
+  active: boolean;
+  createdBy: string;
+}
+
+/** تقييم منتج بعد الاستلام — reviews/{orderId}_{lineIndex} */
+export interface Review {
+  id: string;
+  uid: string;
+  name: string;
+  orderId: string;
+  productId: string;
+  rating: number;
+  text: string;
+  createdAt: number;
+}
+
+/** سجل نشاط إداري — auditLog/{id} */
+export interface AuditEntry {
+  id: string;
+  at: number;
+  uid: string;
+  name: string;
+  action: string;
+  target: string;
+  details: string;
+}
+
+/** ملاحظة إدارية على عميل — customerNotes/{uid} */
+export interface CustomerNote { note: string; updatedAt: number; by: string; byName: string }

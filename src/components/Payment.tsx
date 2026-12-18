@@ -32,7 +32,7 @@ export function BankCard({ bank, amountText }: { bank: BankDetails; amountText?:
   );
 }
 
-/** حقل رقم الحوالة + إرفاق صورة الإثبات (اختياري) مع ضغطها في المتصفح */
+/** إرفاق صورة إثبات التحويل (إجباري) + رقم الحوالة (اختياري) مع ضغط الصورة في المتصفح */
 export function ProofInputs({ transferRef, onRef, proof, onProof }: {
   transferRef: string; onRef: (v: string) => void; proof: string | null; onProof: (v: string | null) => void;
 }) {
@@ -58,7 +58,7 @@ export function ProofInputs({ transferRef, onRef, proof, onProof }: {
         </div>
       ) : (
         <button type="button" className="btn btn-outline btn-sm" disabled={busy} onClick={() => input.current?.click()}>
-          <Icon name="image" size={18} /> {busy ? 'جارٍ تجهيز الصورة…' : 'إرفاق صورة إثبات الحوالة (اختياري)'}
+          <Icon name="image" size={18} /> {busy ? 'جارٍ تجهيز الصورة…' : 'إرفاق صورة إثبات التحويل'}
         </button>
       )}
       {err && <small className="err">{err}</small>}

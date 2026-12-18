@@ -4,7 +4,7 @@ import { useStore } from '../lib/store';
 import type { StoreSettings } from '../lib/types';
 
 export const PAGE_TITLES: Record<keyof StoreSettings['pages'], string> = {
-  privacy: 'سياسة الخصوصية', terms: 'الشروط والأحكام', returns: 'سياسة الاسترجاع', faq: 'الأسئلة الشائعة',
+  privacy: 'سياسة الخصوصية', terms: 'الشروط والأحكام', returns: 'الإلغاء والاستبدال والاسترجاع', faq: 'الأسئلة الشائعة',
 };
 
 /** صفحات نصية يكتب محتواها المدير من لوحة الإدارة (لا محتوى افتراضي مخترع) */

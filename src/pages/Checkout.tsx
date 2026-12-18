@@ -1,41 +1,57 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Navigate, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { Icon } from '../components/Icon';
+import { Img } from '../components/Img';
 import { CityPicker, initialCity, resolveCity } from '../components/CityPicker';
-import { BankCard, ProofInputs } from '../components/Payment';
-import { authErrorMessage, CheckoutChanged, getBank, getCoupon, listProducts, placeOrder, StockError, submitPayment } from '../lib/api';
-import { availablePayments, couponDiscount, formatPrice, isValidPhone, normalizeCode, orderTotal, PAYMENT_LABEL, whatsappLink } from '../lib/logic';
+import { authErrorMessage, CheckoutChanged, getBank, getCoupon, listProducts, newOrderId, placeOrder, saveAddresses, StockError } from '../lib/api';
+import {
+  availablePayments, complementProducts, couponDiscount, formatPrice, isValidPhone, normalizeCode, orderTotal, PAYMENT_LABEL, whatsappLink,
+} from '../lib/logic';
 import { useStore } from '../lib/store';
-import type { BankDetails, Coupon, PaymentMethod } from '../lib/types';
+import type { Address, BankDetails, Coupon, PaymentMethod } from '../lib/types';
 import { WHATSAPP } from '../lib/firebase';
+import { Suggestions } from './Orders';
 
-interface Form { name: string; phone: string; address: string; notes: string; cityId: string; other: string }
+interface Form { name: string; phone: string; phone2: string; address: string; notes: string; cityId: string; other: string }
+
+/** يملأ النموذج من عنوان محفوظ */
+function fromAddress(a: Address, cities: import('../lib/types').City[]): Partial<Form> {
+  const c = initialCity(cities, a.cityId, a.city);
+  return { name: a.name, phone: a.phone, address: a.address, notes: a.notes, cityId: c.cityId, other: c.other };
+}
 
 export function Checkout() {
-  const { cart, subtotal, user, authReady, cartReady, clearCart, reloadCatalog, cities, settings, updateLine } = useStore();
+  const { cart, subtotal, user, authReady, cartReady, clearCart, reloadCatalog, cities, settings, updateLine, products } = useStore();
   const nav = useNavigate();
   const init = initialCity(cities, user?.cityId, user?.city);
-  const [f, setF] = useState<Form>({ name: user?.name ?? '', phone: user?.phone ?? '', address: '', notes: '', cityId: init.cityId, other: init.other });
+  const [f, setF] = useState<Form>({ name: user?.name ?? '', phone: user?.phone ?? '', phone2: user?.phone2 ?? '', address: '', notes: '', cityId: init.cityId, other: init.other });
+  const [addrId, setAddrId] = useState<string>('');
+  const [saveAddr, setSaveAddr] = useState(true);
   const [touchedCity, setTouchedCity] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [bank, setBank] = useState<BankDetails | null>(null);
   const [bankLoaded, setBankLoaded] = useState(false);
   const [payment, setPayment] = useState<PaymentMethod | null>(null);
-  const [transferRef, setTransferRef] = useState('');
-  const [proof, setProof] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [fail, setFail] = useState<string | null>(null);
-  // بعد نجاح الطلب تُفرَّغ السلة؛ نمنع التحويل إلى صفحة السلة الفارغة قبل صفحة التأكيد
+  const [step, setStep] = useState<'details' | 'review'>('details');
+  // بعد نجاح الطلب تُفرَّغ السلة؛ نمنع التحويل إلى صفحة الطلبات الفارغة قبل صفحة النجاح
   const placed = useRef(false);
+  // معرّف ثابت لهذه المحاولة: الضغط المتكرر على «تأكيد الطلب» لا ينشئ طلباً مكرراً
+  const orderId = useRef(newOrderId());
   const [codeInput, setCodeInput] = useState('');
   const [coupon, setCoupon] = useState<Coupon | null>(null);
   const [codeMsg, setCodeMsg] = useState<string | null>(null);
   const [codeBusy, setCodeBusy] = useState(false);
+  const addresses = user?.addresses ?? [];
 
-  // عند فتح الصفحة مباشرة (تحديث) يصل الحساب بعد أول رسم: نملأ الاسم والهاتف إن كانا فارغين
+  // عند فتح الصفحة مباشرة (تحديث) يصل الحساب بعد أول رسم: نملأ البيانات إن كانت فارغة، ونختار العنوان الافتراضي
   useEffect(() => {
-    if (user) setF((x) => ({ ...x, name: x.name || user.name || '', phone: x.phone || user.phone || '' }));
-  }, [user]);
+    if (!user) return;
+    const def = user.addresses?.find((a) => a.id === user.defaultAddress) ?? user.addresses?.[0];
+    if (def && !addrId) { setAddrId(def.id); setF((x) => ({ ...x, ...fromAddress(def, cities), phone2: x.phone2 || user.phone2 || '' })); setTouchedCity(true); return; }
+    setF((x) => ({ ...x, name: x.name || user.name || '', phone: x.phone || user.phone || '', phone2: x.phone2 || user.phone2 || '' }));
+  }, [user, cities]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { void getBank().then((b) => { setBank(b); setBankLoaded(true); }); }, []);
   // المدن قد تصل بعد فتح الصفحة: نطبّق مدينة الحساب ما لم يغيّرها العميل
   useEffect(() => {
@@ -46,10 +62,15 @@ export function Checkout() {
 
   const methods = useMemo(() => availablePayments(settings, bank), [settings, bank]);
   useEffect(() => { if (!payment || !methods.includes(payment)) setPayment(methods[0] ?? null); }, [methods, payment]);
+  const suggest = useMemo(() => complementProducts(cart, products, 4), [cart, products]);
+  useEffect(() => { window.scrollTo({ top: 0 }); }, [step]);
 
   if (!authReady || (user && !cartReady)) return <div className="page"><div className="skel tall" /></div>;
   if (!user) return <Navigate to="/login?next=/checkout&reason=checkout" replace />;
-  if (!cart.length && !placed.current) return <Navigate to="/cart" replace />;
+  if (!cart.length && !placed.current) return <Navigate to="/orders" replace />;
+  if (user.banned) {
+    return <div className="page"><p className="alert">حسابك موقوف عن إرسال الطلبات حالياً. تواصل معنا عبر واتساب للمساعدة.</p></div>;
+  }
 
   const city = f.cityId && f.cityId !== 'other' ? cities.find((c) => c.id === f.cityId && c.active) : undefined;
   const isOther = f.cityId === 'other';
@@ -57,6 +78,7 @@ export function Checkout() {
   const cd = coupon ? couponDiscount(coupon, subtotal) : { discount: 0 };
   const discount = coupon && !cd.error ? cd.discount : 0;
   const total = orderTotal(subtotal, fee, discount);
+  const totalText = total != null ? formatPrice(total) : `${formatPrice(subtotal - discount)} + التوصيل`;
   const applyCode = async () => {
     const code = normalizeCode(codeInput);
     if (!code) { setCodeMsg('اكتب كود الخصم'); return; }
@@ -68,12 +90,13 @@ export function Checkout() {
     setCoupon(c); setCodeInput(code); setCodeMsg(null);
   };
   const wa = settings.contact.whatsapp || WHATSAPP;
-  const set = (k: keyof Form) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setF({ ...f, [k]: e.target.value });
+  const set = (k: keyof Form) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => { setF({ ...f, [k]: e.target.value }); };
 
   const validate = () => {
     const e: Record<string, string> = {};
     if (f.name.trim().length < 3) e.name = 'اكتب الاسم الكامل';
     if (!isValidPhone(f.phone)) e.phone = 'رقم هاتف غير صحيح (مثال: 0912345678)';
+    if (f.phone2.trim() && !isValidPhone(f.phone2)) e.phone2 = 'رقم إضافي غير صحيح';
     if (!f.cityId) e.city = 'اختر المدينة';
     else if (isOther && f.other.trim().length < 2) e.other = 'اكتب اسم مدينتك';
     if (f.address.trim().length < 5) e.address = 'اكتب العنوان بالتفصيل';
@@ -81,28 +104,36 @@ export function Checkout() {
     return e;
   };
 
-  const submit = async (e: React.FormEvent) => {
+  const toReview = (e: React.FormEvent) => {
     e.preventDefault();
     const errs = validate(); setErrors(errs);
     if (Object.keys(errs).length) { setFail('راجع الحقول المطلوبة'); return; }
+    setFail(null); setStep('review');
+  };
+
+  const confirm = async () => {
+    if (busy) return;
     setBusy(true); setFail(null);
     const c = resolveCity(cities, f.cityId, f.other);
+    const delivery = { name: f.name.trim(), phone: f.phone.replace(/[\s-]/g, ''), city: c.city, address: f.address.trim(), notes: f.notes.trim() };
     try {
       const order = await placeOrder({
-        lines: cart, uid: user.uid, cityId: c.cityId, deliveryFee: fee, payment: payment!, transferRef,
-        couponCode: discount > 0 ? coupon!.code : '', discount,
-        delivery: { name: f.name.trim(), phone: f.phone.replace(/[\s-]/g, ''), city: c.city, address: f.address.trim(), notes: f.notes.trim() },
+        lines: cart, uid: user.uid, cityId: c.cityId, deliveryFee: fee, payment: payment!, transferRef: '',
+        couponCode: discount > 0 ? coupon!.code : '', discount, orderId: orderId.current, actorName: user.name, phone2: f.phone2,
+        delivery,
       });
-      let proofFailed = false;
-      if (payment === 'bank' && proof) {
-        try { Object.assign(order, await submitPayment(order, transferRef, proof)); } catch { proofFailed = true; }
+      // حفظ العنوان الجديد في الحساب (لا يوقف الطلب إن تعذّر)
+      if (!addrId && saveAddr && addresses.length < 10) {
+        const a: Address = { id: `a${Date.now().toString(36)}`, label: addresses.length ? `عنوان ${addresses.length + 1}` : 'المنزل', ...delivery, cityId: c.cityId, notes: delivery.notes ?? '' };
+        void saveAddresses(user, [...addresses, a], user.defaultAddress || a.id).catch(() => {});
       }
       placed.current = true;
-      nav(`/order/${order.id}`, { replace: true, state: { order, proofFailed } });
+      nav(`/order/${order.id}`, { replace: true, state: { order } });
       clearCart(); void reloadCatalog();
     } catch (err) {
+      setStep('details');
       if (err instanceof CheckoutChanged) {
-        // تحديث الأسعار في السلة من الكتالوج الحالي حتى يراجعها العميل
+        // تحديث الأسعار من الكتالوج الحالي حتى يراجعها العميل
         const fresh = await listProducts().catch(() => []);
         void reloadCatalog();
         for (const l of cart) { const p = fresh.find((x) => x.id === l.productId); if (p && p.price !== l.price) updateLine(l.productId, l.variantId, { price: p.price }); }
@@ -112,13 +143,72 @@ export function Checkout() {
     } finally { setBusy(false); }
   };
 
+  if (step === 'review') {
+    return (
+      <div className="page fade form">
+        <div className="steps" aria-hidden="true"><span className="on" /><span className="on" /><span className="on" /></div>
+        <h2>الملخص النهائي</h2>
+        <p className="muted sm">راجع طلبك قبل التأكيد.</p>
+        <div className="a-card pad">
+          <ul className="lines compact">
+            {cart.map((l) => (
+              <li key={l.productId + l.variantId} className="line">
+                <Img src={l.image} alt="" />
+                <div className="line-body"><strong>{l.name}</strong><small>{l.variantName} · {l.qty} × {formatPrice(l.price)}</small></div>
+                <span className="price">{formatPrice(l.price * l.qty)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div className="a-card pad">
+          <div className="kv"><span>المستلم</span><span>{f.name} · <span dir="ltr">{f.phone}</span>{f.phone2 ? <> · <span dir="ltr">{f.phone2}</span></> : null}</span></div>
+          <div className="kv"><span>العنوان</span><span>{city?.name ?? f.other} — {f.address}</span></div>
+          {f.notes && <div className="kv"><span>ملاحظات</span><span>{f.notes}</span></div>}
+          <div className="kv"><span>الدفع</span><span>{payment ? PAYMENT_LABEL[payment] : ''}</span></div>
+          <button type="button" className="link-btn sm" onClick={() => setStep('details')}>تعديل البيانات</button>
+        </div>
+        {payment === 'bank' && <p className="note sm">بعد التأكيد ستظهر لك بيانات الحساب المصرفي، وتُرفق صورة إثبات التحويل. لا يُعتبر الطلب مدفوعاً حتى نتأكد من وصول المبلغ.</p>}
+        <div className="summary">
+          <div><span>المنتجات</span><span>{formatPrice(subtotal)}</span></div>
+          {discount > 0 && <div className="discount"><span>الخصم ({coupon!.code})</span><span>− {formatPrice(discount)}</span></div>}
+          <div><span>التوصيل</span><span>{fee != null ? formatPrice(fee) : 'يُحدَّد بعد التواصل'}</span></div>
+          <div className="total"><span>الإجمالي</span><strong>{totalText}</strong></div>
+        </div>
+        {fail && <p className="alert" role="alert">{fail}</p>}
+        <div className="action-bar">
+          <button type="button" className="btn btn-brand grow press" disabled={busy} onClick={() => void confirm()}>
+            {busy ? 'جارٍ إرسال الطلب…' : `تأكيد الطلب · ${totalText}`}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <form className="page fade form" onSubmit={submit} noValidate>
+    <form className="page fade form" onSubmit={toReview} noValidate>
       <div className="steps" aria-hidden="true"><span className="on" /><span className="on" /><span /></div>
 
-      <h2>بيانات التوصيل</h2>
+      <h2>عنوان التوصيل</h2>
+      {addresses.length > 0 && (
+        <div className="addr-pick" role="radiogroup" aria-label="العناوين المحفوظة">
+          {addresses.map((a) => (
+            <button type="button" key={a.id} role="radio" aria-checked={addrId === a.id} className={addrId === a.id ? 'addr on' : 'addr'}
+              onClick={() => { setAddrId(a.id); setTouchedCity(true); setF({ ...f, ...fromAddress(a, cities) }); }}>
+              <span className="radio" />
+              <span><strong>{a.label}</strong><small>{a.city} — {a.address}</small></span>
+            </button>
+          ))}
+          <button type="button" role="radio" aria-checked={addrId === ''} className={addrId === '' ? 'addr on' : 'addr'}
+            onClick={() => { setAddrId(''); setF({ ...f, address: '', notes: '' }); }}>
+            <span className="radio" /><span><strong>عنوان جديد</strong><small>أدخل عنواناً آخر</small></span>
+          </button>
+        </div>
+      )}
       <Field label="الاسم الكامل" error={errors.name}><input autoComplete="name" value={f.name} onChange={set('name')} /></Field>
-      <Field label="رقم الهاتف" error={errors.phone}><input type="tel" inputMode="tel" dir="ltr" autoComplete="tel" placeholder="09X XXX XXXX" value={f.phone} onChange={set('phone')} /></Field>
+      <div className="row2">
+        <Field label="رقم الهاتف" error={errors.phone}><input type="tel" inputMode="tel" dir="ltr" autoComplete="tel" placeholder="09X XXX XXXX" value={f.phone} onChange={set('phone')} /></Field>
+        <Field label="رقم إضافي (اختياري)" error={errors.phone2}><input type="tel" inputMode="tel" dir="ltr" placeholder="09X XXX XXXX" value={f.phone2} onChange={set('phone2')} /></Field>
+      </div>
       <CityPicker cities={cities} cityId={f.cityId} other={f.other} showFee errCity={errors.city} errOther={errors.other}
         onChange={(cityId, other) => { setTouchedCity(true); setF({ ...f, cityId, other }); }} />
       {city && <p className="fee-line"><Icon name="truck" size={18} /> سعر التوصيل إلى {city.name}: <strong>{formatPrice(city.fee)}</strong></p>}
@@ -131,6 +221,9 @@ export function Checkout() {
       )}
       <Field label="العنوان بالتفصيل" error={errors.address}><input autoComplete="street-address" placeholder="المنطقة، الشارع، أقرب معلم" value={f.address} onChange={set('address')} /></Field>
       <Field label="ملاحظات (اختياري)"><textarea rows={2} value={f.notes} onChange={set('notes')} /></Field>
+      {!addrId && addresses.length < 10 && (
+        <label className="switch-row sm"><span>احفظ هذا العنوان في حسابي</span><input type="checkbox" checked={saveAddr} onChange={(e) => setSaveAddr(e.target.checked)} /></label>
+      )}
 
       <h2>طريقة الدفع</h2>
       {!bankLoaded ? <div className="skel" /> : methods.length === 0 ? (
@@ -140,21 +233,13 @@ export function Checkout() {
           {methods.map((m) => (
             <button type="button" key={m} role="radio" aria-checked={payment === m} className={payment === m ? 'pay on' : 'pay'} onClick={() => setPayment(m)}>
               <span className="radio" />
-              <span><strong>{PAYMENT_LABEL[m]}</strong><small>{m === 'cod' ? 'ادفع نقداً عند استلام طلبك' : 'حوّل المبلغ ثم أرسل رقم الحوالة أو صورة الإثبات'}</small></span>
+              <span><strong>{PAYMENT_LABEL[m]}</strong><small>{m === 'cod' ? 'ادفع نقداً عند استلام طلبك' : 'حوّل المبلغ بعد تأكيد الطلب ثم أرفق صورة الإيصال'}</small></span>
               <Icon name={m === 'cod' ? 'cash' : 'bank'} />
             </button>
           ))}
         </div>
       )}
       {errors.payment && <small className="err">{errors.payment}</small>}
-
-      {payment === 'bank' && bank && (
-        <div className="stack sm-gap">
-          <BankCard bank={bank} amountText={total != null ? formatPrice(total) : `${formatPrice(subtotal - discount)} + التوصيل بعد تأكيده`} />
-          <ProofInputs transferRef={transferRef} onRef={setTransferRef} proof={proof} onProof={setProof} />
-          <p className="note sm">اختيار التحويل لا يعني أن الطلب مدفوع: يبقى الطلب «قيد المراجعة» حتى نتأكد من وصول الحوالة. تقدر ترسل الإثبات الآن أو لاحقاً من صفحة «حسابي».</p>
-        </div>
-      )}
 
       <h2>كود الخصم</h2>
       {coupon && !cd.error ? (
@@ -170,19 +255,19 @@ export function Checkout() {
       {(codeMsg || (coupon && cd.error)) && <small className="err">{codeMsg ?? cd.error}</small>}
 
       <div className="summary">
-        {cart.map((l) => <div key={l.productId + l.variantId}><span>{l.name} · {l.variantName} × {l.qty}</span><span>{formatPrice(l.price * l.qty)}</span></div>)}
-        <div><span>المجموع</span><span>{formatPrice(subtotal)}</span></div>
+        <div><span>المنتجات ({cart.reduce((s, l) => s + l.qty, 0)})</span><span>{formatPrice(subtotal)}</span></div>
         {discount > 0 && <div className="discount"><span>الخصم ({coupon!.code})</span><span>− {formatPrice(discount)}</span></div>}
         <div><span>التوصيل</span><span>{fee != null ? formatPrice(fee) : isOther ? 'يُحدَّد بعد التواصل' : 'اختر المدينة'}</span></div>
-        <div className="total"><span>الإجمالي</span><strong>{total != null ? formatPrice(total) : `${formatPrice(subtotal - discount)} + التوصيل`}</strong></div>
+        <div className="total"><span>الإجمالي</span><strong>{totalText}</strong></div>
+        <Link to="/orders?tab=cart" className="link-btn sm">تعديل المنتجات والكميات</Link>
       </div>
+
+      {suggest.length > 0 && <Suggestions title="قد تحتاج أيضاً" list={suggest} />}
 
       {fail && <p className="alert" role="alert">{fail}</p>}
 
       <div className="action-bar">
-        <button type="submit" className="btn btn-brand grow press" disabled={busy || methods.length === 0}>
-          {busy ? 'جارٍ إرسال الطلب…' : `تأكيد الطلب · ${formatPrice(total ?? subtotal - discount)}${total == null ? ' + التوصيل' : ''}`}
-        </button>
+        <button type="submit" className="btn btn-brand grow press" disabled={methods.length === 0}>متابعة للملخص النهائي</button>
       </div>
     </form>
   );

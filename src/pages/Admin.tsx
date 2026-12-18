@@ -1,117 +1,184 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, Navigate } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import { Icon } from '../components/Icon';
 import {
-  authErrorMessage, cancelAndRestock, deleteProductImage, getProof, listProducts, uploadProductImage, listUsers, reviewPayment, saveCategory, saveProduct, setOrderFee, setOrderStatus, setRole, setStock,
+  authErrorMessage, cancelAndRestock, deleteOrder, deleteProductImage, getProof, listProducts, resolveImage, uploadProductImage, reviewPayment, saveCategory, saveProduct, setOrderFee, setOrderStatus, setStock,
 } from '../lib/api';
-import { canAssignRole, formatPrice, hasRole, isValidFee, orderPriceIssues, PAYMENT_LABEL, paymentStatusOf, STATUS_LABEL } from '../lib/logic';
+import { deleteProduct } from '../lib/api-extra';
+import {
+  can, filterOrders, formatPrice, isTeamRole, isValidFee, orderPriceIssues, orderStage, PAYMENT_LABEL, paymentStatusOf, STAGE_LABEL, stageCounts, STAGES, STATUS_LABEL, whatsappLink,
+  type OrderFilter,
+} from '../lib/logic';
 import { useStore } from '../lib/store';
-import type { Category, Order, OrderStatus, Product, Role, UserProfile } from '../lib/types';
+import type { Category, Order, OrderStatus, Perm, Product, ProductSpec } from '../lib/types';
 import { Field } from './Checkout';
 import { Img } from '../components/Img';
-import { OrderMoney, PaymentPill } from './Account';
+import { OrderMoney } from './Account';
+import { PayPill, Timeline } from './Orders';
 import { AdsAdmin, DeliveryAdmin, PaymentsAdmin, StoreInfoAdmin } from './AdminSettings';
-import { AlertsAdmin, CouponsAdmin, SalesAdmin } from './AdminExtra';
+import { AlertsAdmin, CouponsAdmin } from './AdminExtra';
+import { CustomersAdmin, TeamAdmin } from './AdminPeople';
+import { BackupAdmin, ContentAdmin, ReportsAdmin } from './AdminContent';
 import { compressImage, ImageError } from '../lib/image';
+import { useConfirm } from '../components/ConfirmDialog';
 
-type Tab = 'orders' | 'sales' | 'products' | 'alerts' | 'categories' | 'delivery' | 'payments' | 'coupons' | 'ads' | 'store' | 'users';
-const ROLE_LABEL: Record<Role, string> = { owner: 'المالك', admin: 'مدير', staff: 'موظف', customer: 'عميل' };
-const STATUSES = Object.keys(STATUS_LABEL) as OrderStatus[];
-/** الحالات التي تُختار من القائمة (الإلغاء له زر خاص لأنه يعيد المخزون) */
-const SETTABLE = STATUSES.filter((s) => s !== 'cancelled');
+type Tab = 'orders' | 'reports' | 'products' | 'alerts' | 'categories' | 'customers' | 'content' | 'coupons' | 'ads' | 'delivery' | 'payments' | 'store' | 'team' | 'backup';
+/** الحالات التي تُختار من القائمة (الإلغاء له زر خاص لأنه يعيد المخزون ويتطلب سبباً) */
+const SETTABLE: OrderStatus[] = ['new', 'confirmed', 'preparing', 'ready', 'shipping', 'delivered'];
+const LOW_AT = 2;
 
 export function Admin() {
-  const { user, authReady } = useStore();
-  const [tab, setTab] = useState<Tab>('orders');
+  const { user, authReady, attention } = useStore();
+  const [params, setParams] = useSearchParams();
   if (!authReady) return <div className="page"><div className="skel tall" /></div>;
-  if (!user || !hasRole(user.role, 'staff')) return <Navigate to="/account" replace />;
-  const isAdmin = hasRole(user.role, 'admin');
-  const tabs: { k: Tab; label: string; show: boolean }[] = [
-    { k: 'orders', label: 'الطلبات', show: true },
-    { k: 'sales', label: 'المبيعات', show: isAdmin },
-    { k: 'products', label: isAdmin ? 'المنتجات' : 'المخزون', show: true },
-    { k: 'alerts', label: 'طلبات التوفر', show: true },
-    { k: 'categories', label: 'التصنيفات', show: isAdmin },
-    { k: 'delivery', label: 'إدارة التوصيل', show: isAdmin },
-    { k: 'payments', label: 'طرق الدفع', show: isAdmin },
-    { k: 'coupons', label: 'أكواد الخصم', show: isAdmin },
-    { k: 'ads', label: 'إعلانات الرئيسية', show: isAdmin },
-    { k: 'store', label: 'التواصل والصفحات', show: isAdmin },
-    { k: 'users', label: 'المستخدمون', show: isAdmin },
+  if (!user || !isTeamRole(user.role)) return <Navigate to="/account" replace />;
+  const c = (p: Perm) => can(user, p);
+  const owner = user.role === 'owner';
+  const tabs: { k: Tab; label: string; show: boolean; n?: number }[] = [
+    { k: 'orders', label: 'الطلبات', show: c('orders') || c('payments'), n: attention.newOrders + (c('payments') ? attention.reviews : 0) },
+    { k: 'reports', label: 'التقارير', show: c('reports') },
+    { k: 'products', label: c('products') ? 'المنتجات والمخزون' : 'المخزون', show: c('products') || c('stock'), n: attention.lowStock },
+    { k: 'alerts', label: 'طلبات التوفر', show: c('stock') || c('products') },
+    { k: 'categories', label: 'التصنيفات', show: c('products') },
+    { k: 'customers', label: 'العملاء', show: c('customers') },
+    { k: 'content', label: 'المحتوى والإشعارات', show: c('marketing') },
+    { k: 'ads', label: 'البنرات والإعلانات', show: c('marketing') },
+    { k: 'coupons', label: 'أكواد الخصم', show: c('marketing') },
+    { k: 'delivery', label: 'التوصيل', show: c('settings') },
+    { k: 'payments', label: 'طرق الدفع', show: c('settings') },
+    { k: 'store', label: 'التواصل والصفحات', show: c('settings') },
+    { k: 'team', label: 'الفريق والصلاحيات', show: owner },
+    { k: 'backup', label: 'النسخ الاحتياطي', show: owner },
   ];
+  const visible = tabs.filter((t) => t.show);
+  const want = params.get('tab') as Tab | null;
+  const tab: Tab = visible.find((t) => t.k === want)?.k ?? visible[0]?.k ?? 'orders';
+  const pick = (k: Tab) => setParams({ tab: k }, { replace: true });
+  if (!visible.length) return <div className="page"><p className="alert">لا توجد صلاحيات مفعّلة لحسابك بعد. تواصل مع مالك المتجر.</p></div>;
   return (
     <div className="page fade admin">
-      <div className="chips">
-        {tabs.filter((t) => t.show).map((t) => <button key={t.k} className={tab === t.k ? 'chip on' : 'chip'} onClick={() => setTab(t.k)}>{t.label}</button>)}
+      <div className="chips admin-tabs" role="tablist">
+        {visible.map((t) => (
+          <button key={t.k} role="tab" aria-selected={tab === t.k} className={tab === t.k ? 'chip on' : 'chip'} onClick={() => pick(t.k)}>
+            {t.label}{!!t.n && <span className="nav-count">{t.n}</span>}
+          </button>
+        ))}
       </div>
-      {tab === 'orders' && <Orders isAdmin={isAdmin} />}
-      {tab === 'sales' && isAdmin && <SalesAdmin />}
-      {tab === 'products' && <Products canEdit={isAdmin} />}
+      {tab === 'orders' && <Orders />}
+      {tab === 'reports' && <ReportsAdmin />}
+      {tab === 'products' && <Products canEdit={c('products')} />}
       {tab === 'alerts' && <AlertsAdmin />}
-      {tab === 'coupons' && isAdmin && <CouponsAdmin />}
-      {tab === 'categories' && isAdmin && <Categories />}
-      {tab === 'delivery' && isAdmin && <DeliveryAdmin />}
-      {tab === 'payments' && isAdmin && <PaymentsAdmin isOwner={user.role === 'owner'} />}
-      {tab === 'ads' && isAdmin && <AdsAdmin />}
-      {tab === 'store' && isAdmin && <StoreInfoAdmin />}
-      {tab === 'users' && isAdmin && <Users me={user} />}
+      {tab === 'categories' && <Categories />}
+      {tab === 'customers' && <CustomersAdmin />}
+      {tab === 'content' && <ContentAdmin />}
+      {tab === 'ads' && <AdsAdmin />}
+      {tab === 'coupons' && <CouponsAdmin />}
+      {tab === 'delivery' && <DeliveryAdmin />}
+      {tab === 'payments' && <PaymentsAdmin isOwner={owner} />}
+      {tab === 'store' && <StoreInfoAdmin />}
+      {tab === 'team' && owner && <TeamAdmin />}
+      {tab === 'backup' && owner && <BackupAdmin />}
     </div>
   );
 }
 
-type OrderFilter = OrderStatus | 'open' | 'review' | 'nofee' | 'all';
+const dayStart = (s: string) => (s ? new Date(`${s}T00:00:00`).getTime() : null);
+const dayEnd = (s: string) => (s ? new Date(`${s}T23:59:59.999`).getTime() : null);
+const dt = (n: number) => new Date(n).toLocaleString('ar-LY', { dateStyle: 'medium', timeStyle: 'short' });
 
-function Orders({ isAdmin }: { isAdmin: boolean }) {
-  const { showToast, liveOrders, reloadCatalog } = useStore();
+function Orders() {
+  const { showToast, liveOrders, reloadCatalog, user, actor, cities } = useStore();
   const [patches, setPatches] = useState<Record<string, Partial<Order>>>({});
-  const [filter, setFilter] = useState<OrderFilter>('open');
+  const [stage, setStage] = useState<OrderFilter['stage']>('open');
+  const [q, setQ] = useState('');
+  const [payment, setPayment] = useState<OrderFilter['payment']>('all');
+  const [city, setCity] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [sort, setSort] = useState<'new' | 'old'>('new');
+  const [showFilters, setShowFilters] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const restocking = useRef(new Set<string>());
   // الطلبات تصل مباشرة؛ التعديلات المحلية تُعرض فوراً حتى يصل التحديث
   useEffect(() => { setPatches({}); }, [liveOrders]);
-  const list = liveOrders?.map((o) => (patches[o.id] ? { ...o, ...patches[o.id] } : o)) ?? null;
+  const list = useMemo(() => liveOrders?.map((o) => (patches[o.id] ? { ...o, ...patches[o.id] } : o)) ?? null, [liveOrders, patches]);
   const patch = (id: string, p: Partial<Order>) => setPatches((x) => ({ ...x, [id]: { ...x[id], ...p } }));
 
-  // طلبات ألغاها العملاء: نعيد كمياتها للمخزون تلقائياً
+  // طلبات قديمة ألغاها العملاء قبل هذا التحديث ولم يُعد مخزونها: نعيده تلقائياً
   useEffect(() => {
+    if (!can(user, 'orders')) return;
     for (const o of liveOrders ?? []) {
       if (o.status !== 'cancelled' || o.restocked !== false || restocking.current.has(o.id)) continue;
       restocking.current.add(o.id);
-      cancelAndRestock(o).then(() => { showToast(`أعدنا مخزون الطلب الملغي #${o.number}`); void reloadCatalog(); })
+      cancelAndRestock(o, '', actor).then(() => { showToast(`أعدنا مخزون الطلب الملغي #${o.number}`); void reloadCatalog(); })
         .catch(() => restocking.current.delete(o.id));
     }
-  }, [liveOrders, showToast, reloadCatalog]);
-  const shown = (list ?? []).filter((o) => {
-    switch (filter) {
-      case 'all': return true;
-      case 'open': return !['delivered', 'cancelled'].includes(o.status);
-      case 'review': return paymentStatusOf(o) === 'pending_review';
-      case 'nofee': return o.deliveryFee === null && o.status !== 'cancelled';
-      default: return o.status === filter;
-    }
-  });
-  const nReview = (list ?? []).filter((o) => paymentStatusOf(o) === 'pending_review').length;
+  }, [liveOrders, showToast, reloadCatalog, user, actor]);
+
+  // تغيير البحث أو الفلاتر يغلق الطلب المفتوح حتى تطابق النتائج ما بُحث عنه
+  useEffect(() => { setOpen(null); }, [q, payment, city, from, to, sort]);
+  const counts = useMemo(() => stageCounts(list ?? []), [list]);
+  const filter: OrderFilter = { q, stage, payment, city, from: dayStart(from), to: dayEnd(to), sort };
+  const shown = useMemo(() => {
+    const r = filterOrders(list ?? [], filter);
+    // الطلب المفتوح يبقى ظاهراً بعد تغيير حالته (مثلاً إلى «تم الاستلام») حتى يُغلق
+    const cur = open ? list?.find((o) => o.id === open) : undefined;
+    return cur && !r.includes(cur) ? [cur, ...r] : r;
+  },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [list, q, stage, payment, city, from, to, sort, open]);
+  const openN = (list ?? []).length - counts.delivered - counts.cancelled;
+  const orderCities = useMemo(() => [...new Set([...(cities ?? []).map((c) => c.name), ...(list ?? []).map((o) => o.delivery.city)])].filter(Boolean).sort(), [cities, list]);
+  const nFilters = [payment !== 'all', !!city, !!from, !!to, sort !== 'new'].filter(Boolean).length;
 
   return (
     <>
-      <label className="field inline"><span>عرض</span>
-        <select value={filter} onChange={(e) => setFilter(e.target.value as OrderFilter)}>
-          <option value="open">الطلبات المفتوحة</option>
-          <option value="review">حوالات بانتظار المراجعة{nReview ? ` (${nReview})` : ''}</option>
-          <option value="nofee">بانتظار تحديد سعر التوصيل</option>
-          {STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
-          <option value="all">كل الطلبات</option>
-        </select>
-      </label>
-      {list === null ? <div className="skel" /> : !shown.length ? <p className="muted">لا توجد طلبات هنا.</p> : (
+      <div className="search"><Icon name="search" size={18} />
+        <input type="search" aria-label="بحث في الطلبات" placeholder="رقم الطلب، الكود، الاسم أو الهاتف" value={q} onChange={(e) => setQ(e.target.value)} />
+        <button className={nFilters ? 'icon-btn sm on' : 'icon-btn sm'} aria-label="الفلاتر" aria-expanded={showFilters} onClick={() => setShowFilters((x) => !x)}>
+          <Icon name="filter" size={18} />{nFilters > 0 && <span className="dot-count">{nFilters}</span>}
+        </button>
+      </div>
+      {showFilters && (
+        <div className="a-card pad filters">
+          <div className="row2">
+            <Field label="طريقة الدفع"><select value={payment} onChange={(e) => setPayment(e.target.value as OrderFilter['payment'])}>
+              <option value="all">الكل</option><option value="cod">{PAYMENT_LABEL.cod}</option><option value="bank">{PAYMENT_LABEL.bank}</option></select></Field>
+            <Field label="المدينة"><select value={city} onChange={(e) => setCity(e.target.value)}>
+              <option value="">كل المدن</option>{orderCities.map((c) => <option key={c} value={c}>{c}</option>)}</select></Field>
+          </div>
+          <div className="row2">
+            <Field label="من تاريخ"><input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></Field>
+            <Field label="إلى تاريخ"><input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></Field>
+          </div>
+          <div className="row-between">
+            <div className="seg sm" role="group" aria-label="الترتيب">
+              <button className={sort === 'new' ? 'on' : ''} aria-pressed={sort === 'new'} onClick={() => setSort('new')}>الأحدث أولاً</button>
+              <button className={sort === 'old' ? 'on' : ''} aria-pressed={sort === 'old'} onClick={() => setSort('old')}>الأقدم أولاً</button>
+            </div>
+            {nFilters > 0 && <button className="btn-link" onClick={() => { setPayment('all'); setCity(''); setFrom(''); setTo(''); setSort('new'); }}>مسح الفلاتر</button>}
+          </div>
+        </div>
+      )}
+      <div className="chips stage-chips" role="group" aria-label="مرحلة الطلب">
+        <button className={stage === 'open' ? 'chip on' : 'chip'} onClick={() => { setStage('open'); setOpen(null); }}>المفتوحة <b>{openN}</b></button>
+        {STAGES.map((s) => (
+          <button key={s} className={stage === s ? 'chip on' : 'chip'} onClick={() => { setStage(s); setOpen(null); }} disabled={!counts[s] && stage !== s}>
+            {STAGE_LABEL[s]} <b>{counts[s]}</b>
+          </button>
+        ))}
+        <button className={stage === 'all' ? 'chip on' : 'chip'} onClick={() => { setStage('all'); setOpen(null); }}>الكل <b>{list?.length ?? 0}</b></button>
+      </div>
+      {list === null ? <div className="skel" /> : !shown.length ? <p className="muted center">لا توجد طلبات مطابقة.</p> : (
         <div className="stack">
+          <p className="muted sm">{shown.length} طلب</p>
           {shown.map((o) => (
-            <div key={o.id} className="a-card">
+            <div key={o.id} className={`a-card stage-${orderStage(o)}`}>
               <button className="a-card-head" onClick={() => setOpen(open === o.id ? null : o.id)} aria-expanded={open === o.id}>
-                <span><strong dir="ltr">#{o.number}</strong><small>{o.delivery.name} · {o.delivery.city}</small></span>
-                <span className="end"><strong>{formatPrice(o.total ?? o.subtotal)}{o.total == null ? ' +' : ''}</strong><small className="pill pill-brand-soft">{STATUS_LABEL[o.status]}</small></span>
+                <span><strong dir="ltr">#{o.number}</strong><small>{o.delivery.name} · {o.delivery.city} · {new Date(o.createdAt).toLocaleDateString('ar-LY', { day: 'numeric', month: 'short' })}</small></span>
+                <span className="end"><strong>{formatPrice(o.total ?? o.subtotal)}{o.total == null ? ' +' : ''}</strong><small className={`pill stage-pill st-${orderStage(o)}`}>{STAGE_LABEL[orderStage(o)]}</small></span>
               </button>
-              {open === o.id && <OrderDetail o={o} isAdmin={isAdmin} onPatch={(p) => patch(o.id, p)} />}
+              {open === o.id && <AdminOrder o={o} onPatch={(p) => patch(o.id, p)} />}
             </div>
           ))}
         </div>
@@ -120,77 +187,140 @@ function Orders({ isAdmin }: { isAdmin: boolean }) {
   );
 }
 
-function OrderDetail({ o, isAdmin, onPatch }: { o: Order; isAdmin: boolean; onPatch: (p: Partial<Order>) => void }) {
-  const { showToast, products, reloadCatalog } = useStore();
+function AdminOrder({ o, onPatch }: { o: Order; onPatch: (p: Partial<Order>) => void }) {
+  const { showToast, products, reloadCatalog, user, actor } = useStore();
   const [proof, setProof] = useState<string | null | undefined>(undefined);
-  const [note, setNote] = useState(o.paymentNote ?? '');
   const [fee, setFee] = useState(o.deliveryFee != null ? String(o.deliveryFee) : '');
+  const [busy, setBusy] = useState(false);
+  const [dialog, ask] = useConfirm();
   const issues = orderPriceIssues(o, products);
   const ps = paymentStatusOf(o);
-  const run = async (fn: () => Promise<unknown>, ok: string) => { try { await fn(); showToast(ok); } catch (x) { showToast(authErrorMessage(x)); } };
+  const canOrders = can(user, 'orders');
+  const canPay = can(user, 'payments');
+  const canDelete = user?.role === 'owner' || (user?.role === 'admin' && canOrders);
+  const run = async (fn: () => Promise<unknown>, ok: string) => {
+    if (busy) return;
+    setBusy(true);
+    try { await fn(); showToast(ok); } catch (x) { showToast(authErrorMessage(x)); } finally { setBusy(false); }
+  };
+  const phones = [o.delivery.phone, o.phone2].filter(Boolean) as string[];
+
+  const changeStatus = async (st: OrderStatus) => {
+    if (st === o.status) return;
+    const impact = [`الحالة: «${STATUS_LABEL[o.status]}» ← «${STATUS_LABEL[st]}»`, 'يُسجَّل التغيير في السجل الزمني باسمك', 'يصل إشعار للعميل'];
+    if (o.payment === 'bank' && ps !== 'paid' && st !== 'new') impact.unshift('⚠️ الحوالة لم تُؤكَّد بعد — الطلب غير مدفوع');
+    if (o.deliveryFee === null && (st === 'shipping' || st === 'delivered')) impact.unshift('⚠️ لم يُحدَّد سعر التوصيل لهذا الطلب');
+    if ((await ask({ title: `تغيير حالة الطلب #${o.number}`, impact, confirmText: 'تغيير الحالة' })) === false) return;
+    void run(async () => onPatch(await setOrderStatus(o, st, actor)), 'تم تحديث الحالة وإشعار العميل');
+  };
+  const cancel = async () => {
+    const reason = await ask({
+      title: `إلغاء الطلب #${o.number}`, danger: true, confirmText: 'إلغاء الطلب',
+      impact: ['تتغير الحالة إلى «ملغي» نهائياً', 'تُعاد كل الكميات إلى المخزون', 'يصل للعميل إشعار بالسبب', 'لا يمكن التراجع'],
+      input: { label: 'سبب الإلغاء (يراه العميل)', min: 2, placeholder: 'مثال: طلب العميل الإلغاء عبر واتساب' },
+    });
+    if (reason === false) return;
+    void run(async () => { onPatch(await cancelAndRestock(o, reason, actor)); void reloadCatalog(); }, 'أُلغي الطلب وأُعيد المخزون');
+  };
+  const remove = async () => {
+    const r = await ask({
+      title: `حذف الطلب #${o.number} نهائياً`, danger: true, confirmText: 'حذف نهائي', typeToConfirm: o.number,
+      impact: ['يُحذف الطلب وسجلّه الزمني وصورة الإثبات من قاعدة البيانات', ...(o.status !== 'cancelled' || o.restocked === false ? ['تُعاد كمياته إلى المخزون'] : []),
+        'يختفي من «طلباتي» عند العميل ومن التقارير', 'يُسجَّل الحذف في سجل النشاط', 'يُفضَّل «الإلغاء» بدلاً من الحذف للاحتفاظ بالسجل'],
+    });
+    if (r === false) return;
+    void run(async () => { await deleteOrder(o, actor); void reloadCatalog(); }, 'حُذف الطلب');
+  };
+  const confirmPaid = async () => {
+    const r = await ask({ title: 'تأكيد وصول الحوالة', confirmText: 'نعم، وصلت الحوالة', impact: [
+      `المبلغ: ${o.total != null ? formatPrice(o.total) : 'غير مكتمل (التوصيل لم يُحدد)'}`, 'تأكد من وصول المبلغ فعلياً إلى الحساب قبل التأكيد',
+      'تصبح حالة الدفع «مدفوع» ويُسجَّل اسمك ووقت التأكيد', o.status === 'new' ? 'يتحول الطلب إلى «تم التأكيد» ويُشعَر العميل' : 'يُشعَر العميل'] });
+    if (r === false) return;
+    void run(async () => onPatch(await reviewPayment(o, 'paid', '', actor)), 'تم تأكيد وصول الحوالة');
+  };
+  const reject = async () => {
+    const note = await ask({ title: 'رفض إثبات التحويل', danger: true, confirmText: 'رفض الإثبات',
+      impact: ['يُطلب من العميل إرسال إثبات جديد', 'يرى العميل السبب في صفحة طلبه ويصله إشعار'],
+      input: { label: 'سبب الرفض (يراه العميل)', min: 2, placeholder: 'مثال: الصورة غير واضحة / المبلغ غير مطابق' } });
+    if (note === false) return;
+    void run(async () => onPatch(await reviewPayment(o, 'rejected', note, actor)), 'تم رفض الإثبات');
+  };
+  const codPaid = async () => {
+    if ((await ask({ title: 'تسجيل استلام المبلغ نقداً', impact: [`المبلغ: ${formatPrice(o.total ?? o.subtotal)}`, 'يُسجَّل اسمك ووقت الاستلام'], confirmText: 'تسجيل' })) === false) return;
+    void run(async () => onPatch(await reviewPayment(o, 'paid', '', actor)), 'تم تسجيل الدفع');
+  };
 
   return (
     <div className="a-card-body">
-      <a href={`tel:${o.delivery.phone}`} className="btn btn-outline btn-sm" dir="ltr">{o.delivery.phone}</a>
+      {dialog}
+      <div className="row-btns">
+        {phones.map((ph) => <a key={ph} href={`tel:${ph}`} className="btn btn-outline btn-sm" dir="ltr"><Icon name="chat" size={14} /> {ph}</a>)}
+        <a href={whatsappLink(o.delivery.phone, `مرحباً ${o.delivery.name}، بخصوص طلبك ${o.number} من طلوبي`)} target="_blank" rel="noreferrer" className="btn btn-outline btn-sm"><Icon name="whatsapp" size={14} /> واتساب</a>
+      </div>
       <p className="sm">{o.delivery.city} — {o.delivery.address}{o.delivery.notes ? ` — ${o.delivery.notes}` : ''}</p>
+      {o.code && <p className="sm muted">كود الطلب: <strong dir="ltr">{o.code}</strong> · {dt(o.createdAt)}</p>}
       <ul className="sm">{o.lines.map((l) => <li key={l.productId + l.variantId}>{l.name} · {l.variantName} × {l.qty} · {formatPrice(l.price)}{l.preorder ? ' (حجز مسبق)' : ''}</li>)}</ul>
       {issues.length > 0 && <div className="alert sm"><strong>تنبيه أسعار:</strong><ul>{issues.map((t) => <li key={t}>{t}</li>)}</ul></div>}
       <OrderMoney o={o} />
 
-      {isAdmin && o.deliveryFee !== undefined && o.status !== 'cancelled' && (
+      {canOrders && o.deliveryFee !== undefined && o.status !== 'cancelled' && (
         <div className="row2 align-end">
           <Field label={o.deliveryFee === null ? 'حدّد سعر التوصيل (د.ل)' : 'سعر التوصيل لهذا الطلب (د.ل)'}>
             <input type="number" inputMode="decimal" min={0} value={fee} onChange={(e) => setFee(e.target.value)} />
           </Field>
-          <button className="btn btn-outline btn-sm" onClick={() => {
+          <button className="btn btn-outline btn-sm" disabled={busy} onClick={() => {
             const n = fee.trim() === '' ? null : Number(fee);
             if (n !== null && !isValidFee(n)) return showToast('اكتب سعراً صحيحاً');
-            void run(async () => onPatch(await setOrderFee(o, n)), 'تم حفظ سعر التوصيل');
+            void run(async () => onPatch(await setOrderFee(o, n, actor)), 'تم حفظ سعر التوصيل');
           }}>حفظ السعر</button>
         </div>
       )}
 
       <div className="pay-box">
-        <div className="order-pay"><span><strong>{PAYMENT_LABEL[o.payment] ?? o.payment}</strong></span><PaymentPill o={o} /></div>
+        <div className="order-pay"><span><strong>{PAYMENT_LABEL[o.payment] ?? o.payment}</strong></span><PayPill o={o} /></div>
         {o.transferRef && <p className="sm">رقم الحوالة: <strong dir="ltr">{o.transferRef}</strong></p>}
-        {isAdmin && o.hasProof && (proof === undefined
+        {o.paidAt && <p className="sm ok-text"><Icon name="check" size={14} /> أُكِّد الدفع {dt(o.paidAt)}{o.paidByName ? ` · بواسطة ${o.paidByName}` : ''}</p>}
+        {o.paymentNote && ps === 'rejected' && <p className="sm">سبب الرفض: {o.paymentNote}</p>}
+        {canPay && o.hasProof && (proof === undefined
           ? <button className="btn btn-outline btn-sm" onClick={() => getProof(o.id).then(setProof).catch((x) => { showToast(authErrorMessage(x)); setProof(null); })}><Icon name="image" size={18} /> عرض صورة الإثبات</button>
           : proof ? <a href={proof} target="_blank" rel="noreferrer" className="proof-view"><img src={proof} alt="إثبات الحوالة" /></a> : <p className="muted sm">لا توجد صورة.</p>)}
-        {o.payment === 'bank' && !o.transferRef && !o.hasProof && <p className="muted sm">لم يرسل العميل بيانات الحوالة بعد.</p>}
-        {isAdmin && o.payment === 'bank' && (
-          <>
-            <Field label="ملاحظة للعميل (مثلاً سبب الرفض)"><input value={note} maxLength={280} onChange={(e) => setNote(e.target.value)} /></Field>
-            <div className="row2">
-              <button className="btn btn-brand btn-sm" disabled={ps === 'paid'} onClick={() => void run(async () => { await reviewPayment(o.id, 'paid', ''); onPatch({ paymentStatus: 'paid', paymentNote: '' }); }, 'تم تأكيد وصول الحوالة')}>
-                <Icon name="check" size={16} /> تأكيد وصول الحوالة</button>
-              <button className="btn btn-outline btn-sm" disabled={ps === 'rejected'} onClick={() => void run(async () => { await reviewPayment(o.id, 'rejected', note); onPatch({ paymentStatus: 'rejected', paymentNote: note }); }, 'تم رفض الإثبات')}>
-                <Icon name="close" size={16} /> رفض الإثبات</button>
-            </div>
-          </>
+        {o.payment === 'bank' && !o.hasProof && ps !== 'paid' && <p className="muted sm">بانتظار أن يرفع العميل صورة إثبات التحويل.</p>}
+        {canPay && o.payment === 'bank' && o.status !== 'cancelled' && ps !== 'paid' && (
+          <div className="row2">
+            <button className="btn btn-brand btn-sm" disabled={busy || !o.hasProof} onClick={() => void confirmPaid()}><Icon name="check" size={16} /> تأكيد وصول الحوالة</button>
+            <button className="btn btn-outline btn-sm" disabled={busy || ps === 'rejected' || !o.hasProof} onClick={() => void reject()}><Icon name="close" size={16} /> رفض مع السبب</button>
+          </div>
         )}
-        {isAdmin && o.payment === 'cod' && ps !== 'paid' && o.status === 'delivered' && (
-          <button className="btn btn-outline btn-sm" onClick={() => void run(async () => { await reviewPayment(o.id, 'paid', ''); onPatch({ paymentStatus: 'paid' }); }, 'تم تسجيل الدفع')}>تسجيل استلام المبلغ</button>
+        {canPay && o.payment === 'cod' && ps !== 'paid' && o.status === 'delivered' && (
+          <button className="btn btn-outline btn-sm" disabled={busy} onClick={() => void codPaid()}>تسجيل استلام المبلغ</button>
         )}
-        {!isAdmin && o.payment === 'bank' && <p className="muted sm">مراجعة الحوالات من صلاحية المدير أو المالك.</p>}
+        {!canPay && o.payment === 'bank' && <p className="muted sm">مراجعة التحويلات ليست ضمن صلاحياتك.</p>}
       </div>
 
       {o.status === 'cancelled' ? (
-        <p className="note sm">الطلب ملغي{o.cancelledBy === 'customer' ? ' من العميل' : ''}{o.restocked === true ? ' وأُعيدت الكميات للمخزون' : o.restocked === false ? ' — جارٍ إعادة المخزون' : ''}.</p>
-      ) : (
+        <p className="note sm">الطلب ملغي{o.cancelledBy === 'customer' ? ' من العميل' : ''}{o.cancelReason ? ` — السبب: ${o.cancelReason}` : ''}{o.restocked === true ? ' · أُعيدت الكميات للمخزون' : o.restocked === false ? ' · جارٍ إعادة المخزون' : ''}.</p>
+      ) : canOrders && (
         <>
           <label className="field"><span>تغيير الحالة</span>
-            <select value={o.status} onChange={(e) => {
-              const st = e.target.value as OrderStatus;
-              void run(async () => { await setOrderStatus(o.id, st); onPatch({ status: st }); }, 'تم تحديث الحالة');
-            }}>{SETTABLE.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}</select>
+            <select value={o.status} disabled={busy} onChange={(e) => void changeStatus(e.target.value as OrderStatus)}>
+              {SETTABLE.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
+            </select>
           </label>
-          <button className="btn btn-outline btn-sm danger" onClick={() => {
-            if (!window.confirm(`إلغاء الطلب #${o.number} وإعادة الكميات للمخزون؟ لا يمكن التراجع.`)) return;
-            void run(async () => { onPatch(await cancelAndRestock(o)); void reloadCatalog(); }, 'أُلغي الطلب وأُعيد المخزون');
-          }}><Icon name="close" size={16} /> إلغاء الطلب وإعادة المخزون</button>
+          {o.status !== 'delivered'
+            ? <button className="btn btn-outline btn-sm danger" disabled={busy} onClick={() => void cancel()}><Icon name="close" size={16} /> إلغاء الطلب (مع السبب)</button>
+            : <p className="muted sm">الطلب المستلم لا يُلغى (لأن الكميات خرجت فعلاً من المخزون). للاسترجاع عدّل المخزون يدوياً من «المنتجات والمخزون».</p>}
         </>
       )}
-      <Link to={`/invoice/${o.id}`} className="btn btn-outline btn-sm"><Icon name="print" size={16} /> طباعة الفاتورة / ورقة التوصيل</Link>
+
+      <details className="tl-box" open>
+        <summary>السجل الزمني الكامل</summary>
+        <Timeline o={o} showBy />
+      </details>
+
+      <div className="row-btns">
+        <Link to={`/invoice/${o.id}`} className="btn btn-outline btn-sm"><Icon name="print" size={16} /> الفاتورة / ورقة التوصيل</Link>
+        {canDelete && <button className="btn btn-outline btn-sm danger" disabled={busy} onClick={() => void remove()}><Icon name="trash" size={16} /> حذف الطلب</button>}
+      </div>
     </div>
   );
 }
@@ -200,32 +330,86 @@ const blankProduct = (): Product => ({
   variants: [{ id: 'default', name: 'افتراضي', stock: 0 }], createdAt: Date.now(),
 });
 
+type StockView = 'all' | 'low' | 'out' | 'hidden';
+const lowVariants = (p: Product) => (p.preorder ? [] : p.variants.filter((v) => v.stock <= LOW_AT));
+
 function Products({ canEdit }: { canEdit: boolean }) {
-  const { categories, showToast, reloadCatalog } = useStore();
+  const { categories, showToast, reloadCatalog, actor } = useStore();
   const [list, setList] = useState<Product[] | null>(null);
   const [edit, setEdit] = useState<Product | null>(null);
+  const [q, setQ] = useState('');
+  const [view, setView] = useState<StockView>('all');
+  const [busy, setBusy] = useState<string | null>(null);
+  const [dialog, ask] = useConfirm();
   const load = useCallback(() => listProducts(true).then(setList).catch((e) => { showToast(authErrorMessage(e)); setList([]); }), [showToast]);
   useEffect(() => { void load(); }, [load]);
 
   if (edit) return <ProductForm p={edit} categories={categories} onDone={async (saved) => { setEdit(null); if (saved) { await load(); await reloadCatalog(); } }} />;
 
+  const all = list ?? [];
+  const low = all.filter((p) => p.active && lowVariants(p).some((v) => v.stock > 0));
+  const out = all.filter((p) => p.active && lowVariants(p).some((v) => v.stock <= 0));
+  const shown = all.filter((p) => {
+    if (q && !`${p.name} ${p.id}`.toLowerCase().includes(q.trim().toLowerCase())) return false;
+    if (view === 'low') return low.includes(p);
+    if (view === 'out') return out.includes(p);
+    if (view === 'hidden') return !p.active;
+    return true;
+  });
+
+  // نسخ منتج: نسخة مخفية بنفس البيانات وصور منسوخة ومخزون صفر
+  const copy = async (p: Product) => {
+    setBusy(p.id);
+    try {
+      const images = await Promise.all(p.images.map(async (src) => (src.startsWith('fs:') ? uploadProductImage(await resolveImage(src)) : src)));
+      const map = new Map(p.images.map((src, i) => [src, images[i]]));
+      setEdit({ ...p, id: '', name: `${p.name} (نسخة)`, images, active: false, createdAt: Date.now(),
+        variants: p.variants.map((v) => ({ ...v, stock: 0, image: v.image ? map.get(v.image) : undefined })) });
+    } catch (x) { showToast(authErrorMessage(x)); } finally { setBusy(null); }
+  };
+  const remove = async (p: Product) => {
+    const r = await ask({ title: `حذف «${p.name}» نهائياً`, danger: true, confirmText: 'حذف المنتج', typeToConfirm: 'حذف',
+      impact: ['يختفي المنتج من المتجر ومن السلال', `يُحذف مخزون ${p.variants.length} خيار وصور المنتج المرفوعة`, 'الطلبات السابقة تبقى كما هي بأسعارها',
+        'لإخفائه مؤقتاً استخدم «ظاهر في المتجر» بدلاً من الحذف'] });
+    if (r === false) return;
+    setBusy(p.id);
+    try { await deleteProduct(p, actor); showToast('حُذف المنتج'); await load(); await reloadCatalog(); }
+    catch (x) { showToast(authErrorMessage(x)); } finally { setBusy(null); }
+  };
+
   return (
     <>
+      {dialog}
+      {(low.length > 0 || out.length > 0) && (
+        <div className="alert warn sm" role="status">
+          <Icon name="box" size={16} /> {out.length > 0 && <>نفد خيار في <strong>{out.length}</strong> منتج. </>}{low.length > 0 && <>مخزون منخفض (≤ {LOW_AT}) في <strong>{low.length}</strong> منتج.</>}
+        </div>
+      )}
       {canEdit && <button className="btn btn-brand btn-block" onClick={() => setEdit(blankProduct())}><Icon name="plus" size={18} /> منتج جديد</button>}
+      <div className="search"><Icon name="search" size={18} /><input type="search" aria-label="بحث في المنتجات" placeholder="ابحث باسم المنتج" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+      <div className="chips">
+        {([['all', `الكل ${all.length}`], ['low', `منخفض ${low.length}`], ['out', `نافد ${out.length}`], ['hidden', 'مخفي']] as [StockView, string][]).map(([k, l]) => (
+          <button key={k} className={view === k ? 'chip on' : 'chip'} onClick={() => setView(k)}>{l}</button>
+        ))}
+      </div>
       {list === null ? <div className="skel" /> : (
         <div className="stack">
-          {list.map((p) => (
+          {shown.map((p) => (
             <div key={p.id} className="a-card">
               <div className="a-prod">
                 <Img src={p.images[0] ?? './brand/mascot.webp'} alt="" />
-                <span><strong>{p.name}</strong><small>{formatPrice(p.price)}{!p.active ? ' · مخفي' : ''}{p.preorder ? ' · حجز مسبق' : ''}</small></span>
-                {canEdit && <button className="icon-btn" aria-label={`تعديل ${p.name}`} onClick={() => setEdit(p)}><Icon name="edit" size={18} /></button>}
+                <span><strong>{p.name}</strong><small>{formatPrice(p.price)}{!p.active ? ' · مخفي' : ''}{p.preorder ? ' · حجز مسبق' : ''}{p.featured ? ' · مميز' : ''}{p.suggested ? ' · مقترح' : ''}</small></span>
+                {canEdit && <div className="row-btns tight">
+                  <button className="icon-btn sm" aria-label={`تعديل ${p.name}`} onClick={() => setEdit(p)}><Icon name="edit" size={18} /></button>
+                  <button className="icon-btn sm" aria-label={`نسخ ${p.name}`} disabled={busy === p.id} onClick={() => void copy(p)}><Icon name="copyItem" size={18} /></button>
+                  <button className="icon-btn sm danger" aria-label={`حذف ${p.name}`} disabled={busy === p.id} onClick={() => void remove(p)}><Icon name="trash" size={18} /></button>
+                </div>}
               </div>
               <div className="stock-rows">
                 {p.variants.map((v) => (
-                  <label key={v.id} className="stock-row">
-                    <span>{v.hex && <i style={{ background: v.hex }} />}{v.name}</span>
-                    <input type="number" inputMode="numeric" min={0} defaultValue={v.stock} aria-label={`مخزون ${v.name}`}
+                  <label key={v.id} className={!p.preorder && v.stock <= 0 ? 'stock-row out' : !p.preorder && v.stock <= LOW_AT ? 'stock-row low' : 'stock-row'}>
+                    <span>{v.hex && <i style={{ background: v.hex }} />}{v.name}{v.size ? ` · ${v.size}` : ''}</span>
+                    <input type="number" inputMode="numeric" min={0} defaultValue={v.stock} aria-label={`مخزون ${p.name} ${v.name}`}
                       onBlur={async (e) => {
                         const q = Math.max(0, Math.floor(Number(e.target.value) || 0));
                         if (q === v.stock) return;
@@ -244,6 +428,25 @@ function Products({ canEdit }: { canEdit: boolean }) {
 
 function slug(s: string) {
   return s.trim().toLowerCase().replace(/[^a-z0-9\u0600-\u06FF]+/g, '-').replace(/^-|-$/g, '') || `p${Date.now()}`;
+}
+
+function uniqueSlug(name: string) { return `${slug(name)}-${Date.now().toString(36).slice(-4)}`; }
+
+function SpecsEditor({ specs, onChange }: { specs: ProductSpec[]; onChange: (s: ProductSpec[]) => void }) {
+  const set = (i: number, p: Partial<ProductSpec>) => onChange(specs.map((x, j) => (j === i ? { ...x, ...p } : x)));
+  return (
+    <div className="field">
+      <span>المواصفات <small className="muted">(اختياري — مثال: المقاس · 21×15 سم)</small></span>
+      {specs.map((x, i) => (
+        <div key={i} className="spec-row">
+          <input aria-label={`اسم المواصفة ${i + 1}`} placeholder="الخاصية" maxLength={40} value={x.k} onChange={(e) => set(i, { k: e.target.value })} />
+          <input aria-label={`قيمة المواصفة ${i + 1}`} placeholder="القيمة" maxLength={120} value={x.v} onChange={(e) => set(i, { v: e.target.value })} />
+          <button type="button" className="icon-btn sm" aria-label={`حذف المواصفة ${i + 1}`} onClick={() => onChange(specs.filter((_, j) => j !== i))}><Icon name="trash" size={16} /></button>
+        </div>
+      ))}
+      {specs.length < 20 && <button type="button" className="btn btn-outline btn-sm" onClick={() => onChange([...specs, { k: '', v: '' }])}><Icon name="plus" size={16} /> إضافة مواصفة</button>}
+    </div>
+  );
 }
 
 function ProductForm({ p, categories, onDone }: { p: Product; categories: Category[]; onDone: (saved: boolean) => void }) {
@@ -286,7 +489,9 @@ function ProductForm({ p, categories, onDone }: { p: Product; categories: Catego
     if (!f.name.trim() || f.price <= 0 || !f.categoryId) return showToast('أكمل الاسم والسعر والتصنيف');
     setBusy(true);
     try {
-      await saveProduct({ ...f, id: f.id || slug(f.name), images: f.images.filter(Boolean), variants: f.variants.map((v, i) => ({ ...v, id: v.id || `v${i}` })) });
+      const specs = (f.specs ?? []).map((x) => ({ k: x.k.trim(), v: x.v.trim() })).filter((x) => x.k && x.v);
+      const id = f.id || uniqueSlug(f.name);
+      await saveProduct({ ...f, id, specs, images: f.images.filter(Boolean), variants: f.variants.map((v, i) => ({ ...v, id: v.id || `v${i}` })) });
       removed.current.forEach((src) => void deleteProductImage(src).catch(() => undefined));
       fresh.current.clear();
       showToast('تم الحفظ'); onDone(true);
@@ -329,19 +534,23 @@ function ProductForm({ p, categories, onDone }: { p: Product; categories: Catego
         }}>إضافة</button>
       </div>
       <Field label="متوافق مع (اختياري)"><input value={f.compatibleWith ?? ''} onChange={(e) => up({ compatibleWith: e.target.value })} /></Field>
+      <SpecsEditor specs={f.specs ?? []} onChange={(specs) => up({ specs })} />
       <label className="switch-row"><span>منتج مميز (اختيارات طلوبي)</span><input type="checkbox" checked={f.featured} onChange={(e) => up({ featured: e.target.checked })} /></label>
+      <label className="switch-row"><span>منتج مقترح (يظهر في «قد تحتاج أيضاً»)</span><input type="checkbox" checked={!!f.suggested} onChange={(e) => up({ suggested: e.target.checked })} /></label>
       <label className="switch-row"><span>حجز مسبق</span><input type="checkbox" checked={f.preorder} onChange={(e) => up({ preorder: e.target.checked })} /></label>
       {f.preorder && <Field label="موعد التوفر المتوقع"><input placeholder="مثال: خلال 3 أسابيع" value={f.preorderEta ?? ''} onChange={(e) => up({ preorderEta: e.target.value })} /></Field>}
       <label className="switch-row"><span>ظاهر في المتجر</span><input type="checkbox" checked={f.active} onChange={(e) => up({ active: e.target.checked })} /></label>
 
-      <h3>الألوان والمخزون</h3>
+      <h3>الألوان والمقاسات والمخزون</h3>
+      <p className="muted sm">كل سطر خيار مستقل بمخزونه (مثال: أسود · A5). اترك المقاس فارغاً إن لم يوجد.</p>
       {f.variants.map((v, i) => (
         <div key={i} className="variant-box">
         <div className="variant-row">
           <input aria-label="اسم اللون" placeholder="اللون" value={v.name} onChange={(e) => up({ variants: f.variants.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} />
+          <input aria-label="المقاس أو الخيار" placeholder="المقاس" className="size-in" value={v.size ?? ''} maxLength={30} onChange={(e) => up({ variants: f.variants.map((x, j) => (j === i ? { ...x, size: e.target.value || undefined } : x)) })} />
           <input aria-label="لون العيّنة" type="color" value={v.hex ?? '#cccccc'} onChange={(e) => up({ variants: f.variants.map((x, j) => (j === i ? { ...x, hex: e.target.value } : x)) })} />
           <input aria-label="المخزون" type="number" min={0} value={v.stock} onChange={(e) => up({ variants: f.variants.map((x, j) => (j === i ? { ...x, stock: Math.max(0, Number(e.target.value) || 0) } : x)) })} />
-          <button type="button" className="icon-btn" aria-label="حذف اللون" disabled={f.variants.length === 1} onClick={() => up({ variants: f.variants.filter((_, j) => j !== i) })}><Icon name="trash" size={18} /></button>
+          <button type="button" className="icon-btn" aria-label="حذف الخيار" disabled={f.variants.length === 1} onClick={() => up({ variants: f.variants.filter((_, j) => j !== i) })}><Icon name="trash" size={18} /></button>
         </div>
           <select className="variant-img" aria-label="صورة هذا اللون" value={v.image ? String(f.images.indexOf(v.image)) : ''}
             onChange={(e) => up({ variants: f.variants.map((x, j) => (j === i ? { ...x, image: e.target.value === '' ? undefined : f.images[Number(e.target.value)] } : x)) })}>
@@ -350,7 +559,7 @@ function ProductForm({ p, categories, onDone }: { p: Product; categories: Catego
           </select>
         </div>
       ))}
-      <button type="button" className="btn btn-outline btn-sm" onClick={() => up({ variants: [...f.variants, { id: `v${Date.now()}`, name: '', stock: 0 }] })}><Icon name="plus" size={16} /> إضافة لون</button>
+      <button type="button" className="btn btn-outline btn-sm" onClick={() => up({ variants: [...f.variants, { id: `v${Date.now()}`, name: '', stock: 0 }] })}><Icon name="plus" size={16} /> إضافة لون / مقاس</button>
 
       <div className="row2 gap-top">
         <button type="button" className="btn btn-outline" onClick={cancel}>إلغاء</button>
@@ -387,35 +596,5 @@ function Categories() {
         <button className="btn btn-brand btn-block">حفظ التصنيف</button>
       </form>
     </div>
-  );
-}
-
-function Users({ me }: { me: UserProfile }) {
-  const { showToast } = useStore();
-  const [list, setList] = useState<UserProfile[] | null>(null);
-  const [q, setQ] = useState('');
-  const load = useCallback(() => listUsers().then(setList).catch((e) => { showToast(authErrorMessage(e)); setList([]); }), [showToast]);
-  useEffect(() => { void load(); }, [load]);
-  const shown = (list ?? []).filter((u) => `${u.name} ${u.email}`.toLowerCase().includes(q.toLowerCase()));
-  return (
-    <>
-      <div className="search"><Icon name="search" size={18} /><input aria-label="بحث في المستخدمين" placeholder="ابحث بالاسم أو البريد" value={q} onChange={(e) => setQ(e.target.value)} /></div>
-      <div className="stack">
-        {shown.map((u) => {
-          const options = (['customer', 'staff', 'admin'] as Role[]).filter((r) => r === u.role || canAssignRole(me.role, u.role, r));
-          const locked = u.uid === me.uid || options.length <= 1;
-          return (
-            <div key={u.uid} className="a-card a-card-head">
-              <span><strong>{u.name || '—'}</strong><small dir="ltr">{u.email}</small></span>
-              {locked ? <span className="pill pill-brand-soft">{ROLE_LABEL[u.role]}</span> : (
-                <select aria-label={`دور ${u.email}`} value={u.role} onChange={async (e) => {
-                  try { await setRole(u.uid, e.target.value as Role); showToast('تم تحديث الصلاحية'); void load(); } catch (x) { showToast(authErrorMessage(x)); }
-                }}>{options.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</select>
-              )}
-            </div>
-          );
-        })}
-      </div>
-    </>
   );
 }

@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { getFavorites, getSettings, listCategories, listCities, listProducts, onUser, saveFavorites, watchOrders } from './api';
-import { addLine, cartCount, cartSubtotal, DEFAULT_SETTINGS, hasRole, paymentStatusOf, setLineQty } from './logic';
-import type { CartLine, Category, City, Order, Product, StoreSettings, UserProfile } from './types';
+import { getFavorites, getSettings, listCategories, listCities, listProducts, onUser, saveFavorites, watchOrders, type Actor } from './api';
+import { listBroadcasts, markBroadcastsRead, markNotificationsRead, readBroadcastIds, watchNotifications } from './api-extra';
+import { addLine, can, cartCount, cartSubtotal, DEFAULT_SETTINGS, orderStage, setLineQty } from './logic';
+import type { AppNotification, Broadcast, CartLine, Category, City, Order, Product, StoreSettings, UserProfile } from './types';
 
 interface StoreValue {
   user: UserProfile | null;
@@ -33,8 +34,17 @@ interface StoreValue {
   toggleFavorite: (productId: string) => boolean;
   /** للموظف فما فوق: كل الطلبات بتحديث مباشر (null أثناء التحميل) */
   liveOrders: Order[] | null;
-  /** عدد ما يحتاج انتباه الإدارة: طلبات جديدة + حوالات بانتظار المراجعة */
-  attention: { newOrders: number; reviews: number };
+  /** عدد ما يحتاج انتباه الإدارة: طلبات جديدة + حوالات بانتظار المراجعة + مخزون منخفض */
+  attention: { newOrders: number; reviews: number; lowStock: number };
+  /** من ينفّذ العمليات الآن (للسجل الزمني وسجل النشاط) */
+  actor: Actor;
+  /** إشعارات العميل الشخصية + الإشعارات العامة */
+  notifications: AppNotification[];
+  broadcasts: Broadcast[];
+  readBroadcasts: string[];
+  unread: number;
+  markAllRead: () => void;
+  markRead: (id: string) => void;
 }
 
 /** نغمة قصيرة عند وصول طلب جديد (بدون ملفات صوتية) */
@@ -79,7 +89,25 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [favorites, setFavorites] = useState<string[]>([]);
   const [liveOrders, setLiveOrders] = useState<Order[] | null>(null);
   const seenOrders = useRef<Set<string> | null>(null);
-  const isStaff = hasRole(user?.role, 'staff');
+  const isStaff = can(user, 'orders') || can(user, 'payments') || can(user, 'reports') || can(user, 'customers');
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [broadcasts, setBroadcasts] = useState<Broadcast[]>([]);
+  const [readBroadcasts, setReadBroadcasts] = useState<string[]>([]);
+  const seenNotifs = useRef<Set<string> | null>(null);
+
+  // إشعارات العميل: مباشرة، مع رسالة عند وصول إشعار جديد
+  useEffect(() => {
+    seenNotifs.current = null;
+    if (!user) { setNotifications([]); setBroadcasts([]); setReadBroadcasts([]); return; }
+    setReadBroadcasts(readBroadcastIds(user.uid));
+    void listBroadcasts().then(setBroadcasts);
+    return watchNotifications(user.uid, (list) => {
+      const seen = seenNotifs.current;
+      if (seen) { const fresh = list.find((n) => !seen.has(n.id) && !n.read); if (fresh) showToast(`🔔 ${fresh.title}`); }
+      seenNotifs.current = new Set(list.map((n) => n.id));
+      setNotifications(list);
+    });
+  }, [user?.uid]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // المفضّلة: تُحمّل عند الدخول
   useEffect(() => {
@@ -164,10 +192,28 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return true;
   }, [user, showToast]);
 
+  const canStock = can(user, 'stock');
   const attention = useMemo(() => ({
-    newOrders: liveOrders?.filter((o) => o.status === 'new').length ?? 0,
-    reviews: liveOrders?.filter((o) => paymentStatusOf(o) === 'pending_review' && o.status !== 'cancelled').length ?? 0,
-  }), [liveOrders]);
+    newOrders: liveOrders?.filter((o) => orderStage(o) === 'new').length ?? 0,
+    reviews: can(user, 'payments') ? (liveOrders?.filter((o) => orderStage(o) === 'review').length ?? 0) : 0,
+    lowStock: canStock ? products.filter((p) => p.active && !p.preorder && p.variants.some((v) => v.stock <= 2)).length : 0,
+  }), [liveOrders, products, canStock, user]);
+
+  const actor = useMemo<Actor>(() => ({ uid: user?.uid ?? '', name: user?.name || user?.email || '' }), [user]);
+  const unread = notifications.filter((n) => !n.read).length + broadcasts.filter((b) => !readBroadcasts.includes(b.id)).length;
+  const markRead = useCallback((id: string) => {
+    if (!user) return;
+    if (broadcasts.some((b) => b.id === id)) { markBroadcastsRead(user.uid, [id]); setReadBroadcasts(readBroadcastIds(user.uid)); return; }
+    setNotifications((l) => l.map((n) => (n.id === id ? { ...n, read: true } : n)));
+    void markNotificationsRead([id]).catch(() => {});
+  }, [user, broadcasts]);
+  const markAllRead = useCallback(() => {
+    if (!user) return;
+    const ids = notifications.filter((n) => !n.read).map((n) => n.id);
+    setNotifications((l) => l.map((n) => ({ ...n, read: true })));
+    void markNotificationsRead(ids).catch(() => {});
+    markBroadcastsRead(user.uid, broadcasts.map((b) => b.id)); setReadBroadcasts(readBroadcastIds(user.uid));
+  }, [user, notifications, broadcasts]);
 
   // عنوان الصفحة يعرض عدد ما يحتاج انتباه الإدارة
   useEffect(() => {
@@ -185,7 +231,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     updateLine: (pid, vid, patch) => setCart((c) => c.map((l) => (l.productId === pid && l.variantId === vid ? { ...l, ...patch } : l))),
     clearCart: () => setCart([]),
     toast, showToast, favorites, toggleFavorite, liveOrders, attention, cartReady,
-  }), [cartReady, user, authReady, categories, products, cities, settings, catalogReady, catalogError, reloadCatalog, reloadSettings, cart, addToCart, toast, showToast, favorites, toggleFavorite, liveOrders, attention]);
+    actor, notifications, broadcasts, readBroadcasts, unread, markAllRead, markRead,
+  }), [actor, notifications, broadcasts, readBroadcasts, unread, markAllRead, markRead, cartReady, user, authReady, categories, products, cities, settings, catalogReady, catalogError, reloadCatalog, reloadSettings, cart, addToCart, toast, showToast, favorites, toggleFavorite, liveOrders, attention]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
