@@ -157,8 +157,14 @@ export function onUser(cb: (u: UserProfile | null) => void): () => void {
   }
   return onAuthStateChanged(auth, async (u) => {
     if (!u) return cb(null);
-    const snap = await getDoc(doc(db!, 'users', u.uid));
-    const data = snap.data() as Partial<UserProfile> | undefined;
+    const ref = doc(db!, 'users', u.uid);
+    let snap = await getDoc(ref).catch(() => null);
+    if (snap && !snap.exists()) {
+      // ملف المستخدم ناقص (مثلاً تعذّر إنشاؤه عند التسجيل): ننشئه الآن بدور عميل
+      await setDoc(ref, { email: u.email ?? '', name: u.displayName ?? '', phone: '', role: 'customer' }).catch(() => undefined);
+      snap = await getDoc(ref).catch(() => null);
+    }
+    const data = snap?.data() as Partial<UserProfile> | undefined;
     cb({ uid: u.uid, email: u.email ?? '', name: data?.name ?? u.displayName ?? '', phone: data?.phone, role: (data?.role as Role) ?? 'customer' });
   });
 }
