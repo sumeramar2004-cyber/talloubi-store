@@ -276,3 +276,7 @@ h1, h2, h3 { font-family: var(--f-display); line-height: 1.35; margin: 0; }
 .cat-row img { height: 104px; width: 104px; object-fit: cover; border-radius: 16px; }
 .cat-row img.cat-row-m { height: 104px; margin-bottom: -18px; align-self: flex-end; mix-blend-mode: normal; }
 @media (min-width: 720px) { .cat-list { grid-template-columns: 1fr 1fr; } }
+
+.variant-box { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--line-2); border-radius: 16px; }
+.variant-img { min-height: 44px; border: 1px solid var(--line); border-radius: 12px; padding: 0 12px; font-size: 14px; width: 100%; }
+.gallery-strip img { object-fit: cover; }

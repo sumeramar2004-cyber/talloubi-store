@@ -66,7 +66,9 @@ export async function saveProduct(p: Product): Promise<void> {
     psave(d); return;
   }
   const { id, variants, ...rest } = p;
-  await setDoc(doc(db, 'products', id), { ...rest, variants: variants.map(({ stock: _s, ...v }) => v) });
+  // Firestore يرفض القيم undefined، فنحذفها قبل الحفظ
+  const clean = JSON.parse(JSON.stringify({ ...rest, variants: variants.map(({ stock: _s, ...v }) => v) }));
+  await setDoc(doc(db, 'products', id), clean);
   await Promise.all(variants.map((v) => setDoc(doc(db!, 'stock', stockId(id, v.id)), { qty: v.stock, lastOrder: null })));
 }
 

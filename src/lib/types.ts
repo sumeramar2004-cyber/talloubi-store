@@ -17,6 +17,8 @@ export interface ProductVariant {
   name: string;
   /** لون العيّنة */
   hex?: string;
+  /** صورة هذا اللون (اختياري) — يعرضها معرض الصور عند اختيار اللون */
+  image?: string;
   stock: number;
 }
 

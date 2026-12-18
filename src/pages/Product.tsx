@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Icon } from '../components/Icon';
 import { EmptyState } from '../components/ProductCard';
@@ -15,6 +15,14 @@ export function ProductPage() {
   const [qty, setQty] = useState(1);
   const [img, setImg] = useState(0);
   const strip = useRef<HTMLDivElement>(null);
+  const variantImage = p?.variants[vi]?.image;
+
+  // عند اختيار لون له صورة، ينتقل المعرض إليها
+  useEffect(() => {
+    const el = strip.current; if (!p || !variantImage || !el) return;
+    const i = p.images.indexOf(variantImage);
+    if (i >= 0) { el.scrollTo({ left: -i * el.clientWidth, behavior: 'smooth' }); setImg(i); }
+  }, [p, variantImage]);
 
   if (!catalogReady) return <div className="page"><div className="skel tall" /></div>;
   if (!p) return <div className="page"><EmptyState title="المنتج غير موجود" text="ربما حُذف أو تغيّر رابطه." action={<button className="btn btn-brand" onClick={() => nav('/shop')}>تصفّح المنتجات</button>} /></div>;
@@ -34,7 +42,7 @@ export function ProductPage() {
 
   const add = () => {
     if (!v || max <= 0) return;
-    addToCart({ productId: p.id, variantId: v.id, name: p.name, variantName: v.name, price: p.price, image: images[0], qty: Math.min(qty, max), preorder: p.preorder }, p.preorder ? 99 : v.stock);
+    addToCart({ productId: p.id, variantId: v.id, name: p.name, variantName: v.name, price: p.price, image: v.image || images[0], qty: Math.min(qty, max), preorder: p.preorder }, p.preorder ? 99 : v.stock);
     showToast('أُضيف إلى السلة ✓');
     setQty(1);
   };

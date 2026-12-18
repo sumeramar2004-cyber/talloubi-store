@@ -167,11 +167,15 @@ function ProductForm({ p, categories, onDone }: { p: Product; categories: Catego
 
       <h3>الألوان والمخزون</h3>
       {f.variants.map((v, i) => (
-        <div key={i} className="variant-row">
+        <div key={i} className="variant-box">
+        <div className="variant-row">
           <input aria-label="اسم اللون" placeholder="اللون" value={v.name} onChange={(e) => up({ variants: f.variants.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} />
           <input aria-label="لون العيّنة" type="color" value={v.hex ?? '#cccccc'} onChange={(e) => up({ variants: f.variants.map((x, j) => (j === i ? { ...x, hex: e.target.value } : x)) })} />
           <input aria-label="المخزون" type="number" min={0} value={v.stock} onChange={(e) => up({ variants: f.variants.map((x, j) => (j === i ? { ...x, stock: Math.max(0, Number(e.target.value) || 0) } : x)) })} />
           <button type="button" className="icon-btn" aria-label="حذف اللون" disabled={f.variants.length === 1} onClick={() => up({ variants: f.variants.filter((_, j) => j !== i) })}><Icon name="trash" size={18} /></button>
+        </div>
+          <input className="variant-img" dir="ltr" aria-label="رابط صورة هذا اللون" placeholder="رابط صورة هذا اللون (اختياري)" value={v.image ?? ''}
+            onChange={(e) => up({ variants: f.variants.map((x, j) => (j === i ? { ...x, image: e.target.value.trim() || undefined } : x)) })} />
         </div>
       ))}
       <button type="button" className="btn btn-outline btn-sm" onClick={() => up({ variants: [...f.variants, { id: `v${Date.now()}`, name: '', stock: 0 }] })}><Icon name="plus" size={16} /> إضافة لون</button>
