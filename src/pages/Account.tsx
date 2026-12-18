@@ -4,11 +4,12 @@ import { Icon } from '../components/Icon';
 import { EmptyState } from '../components/ProductCard';
 import { CityPicker, initialCity, resolveCity } from '../components/CityPicker';
 import { BankCard, ProofInputs } from '../components/Payment';
+import { InstallApp } from '../components/InstallApp';
 import {
-  authErrorMessage, getBank, myOrders, profileIncomplete, resetPassword, saveProfile, signIn, signOut, signUp, submitPayment,
+  authErrorMessage, customerCancel, getBank, myOrders, profileIncomplete, resetPassword, saveProfile, signIn, signOut, signUp, submitPayment,
 } from '../lib/api';
 import {
-  formatPrice, hasRole, isValidPhone, PAYMENT_LABEL, PAYMENT_STATUS_LABEL, paymentStatusOf, STATUS_LABEL, STATUS_STEPS, statusStep,
+  customerCanCancel, formatPrice, hasRole, isValidPhone, PAYMENT_LABEL, PAYMENT_STATUS_LABEL, paymentStatusOf, STATUS_LABEL, STATUS_STEPS, statusStep,
   validateSignup, whatsappLink, type SignupForm,
 } from '../lib/logic';
 import { useStore } from '../lib/store';
@@ -135,8 +136,9 @@ export function OrderMoney({ o }: { o: Order }) {
   return (
     <div className="money">
       <div><span>المنتجات</span><span>{formatPrice(o.subtotal)}</span></div>
+      {!!o.discount && <div className="discount"><span>الخصم{o.couponCode ? ` (${o.couponCode})` : ''}</span><span>− {formatPrice(o.discount)}</span></div>}
       <div><span>التوصيل{o.delivery.city ? ` (${o.delivery.city})` : ''}</span><span>{legacy ? 'يُؤكَّد معك' : fee === null ? 'يُحدَّد قريباً' : formatPrice(fee ?? 0)}</span></div>
-      <div className="total"><span>الإجمالي</span><strong>{o.total != null ? formatPrice(o.total) : `${formatPrice(o.subtotal)} + التوصيل`}</strong></div>
+      <div className="total"><span>الإجمالي</span><strong>{o.total != null ? formatPrice(o.total) : `${formatPrice(o.subtotal - (o.discount ?? 0))} + التوصيل`}</strong></div>
     </div>
   );
 }
@@ -167,6 +169,24 @@ export function OrderTrack({ o, children }: { o: Order; children?: React.ReactNo
         <span className="muted sm">{new Date(o.createdAt).toLocaleDateString('ar-LY')} · {o.lines.reduce((s, l) => s + l.qty, 0)} قطعة{o.hasPreorder ? ' · يتضمن حجزاً مسبقاً' : ''}</span>
       </div>
       {children}
+    </div>
+  );
+}
+
+/** أزرار العميل على الطلب: الفاتورة، والإلغاء قبل التأكيد */
+function OrderActions({ o, onPatch }: { o: Order; onPatch: (p: Partial<Order>) => void }) {
+  const { showToast } = useStore();
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="order-actions">
+      <Link to={`/invoice/${o.id}`} className="btn btn-outline btn-sm"><Icon name="print" size={16} /> الفاتورة</Link>
+      {customerCanCancel(o) && (
+        <button className="btn btn-outline btn-sm danger" disabled={busy} onClick={async () => {
+          if (!window.confirm(`إلغاء الطلب #${o.number}؟`)) return;
+          setBusy(true);
+          try { onPatch(await customerCancel(o)); showToast('ألغينا طلبك'); } catch (x) { showToast(authErrorMessage(x)); } finally { setBusy(false); }
+        }}><Icon name="close" size={16} /> إلغاء الطلب</button>
+      )}
     </div>
   );
 }
@@ -266,10 +286,13 @@ export function Account() {
         <Link to="/admin" className="admin-link press"><Icon name="shield" /> <span>لوحة الإدارة<small>{{ owner: 'المالك', admin: 'مدير', staff: 'موظف', customer: '' }[user.role]}</small></span><Icon name="arrow" size={18} /></Link>
       )}
 
+      <Link to="/favorites" className="menu-row"><Icon name="heart" /> المفضّلة</Link>
+      <InstallApp />
+
       <h2 className="h2" id="orders">طلباتي</h2>
       {err && <p className="alert">{err}</p>}
       {orders === null ? <div className="skel" /> : orders.length ? (
-        <div className="stack">{orders.map((o) => <OrderTrack key={o.id} o={o}><BankFollowUp o={o} bank={bank} onSent={patchOrder(o.id)} /></OrderTrack>)}</div>
+        <div className="stack">{orders.map((o) => <OrderTrack key={o.id} o={o}><BankFollowUp o={o} bank={bank} onSent={patchOrder(o.id)} /><OrderActions o={o} onPatch={patchOrder(o.id)} /></OrderTrack>)}</div>
       ) : <p className="muted">لا توجد طلبات بعد. <Link to="/shop">ابدأ التسوق</Link></p>}
 
       {pre.length > 0 && (<><h2 className="h2">طلباتي المسبقة</h2><div className="stack">{pre.map((o) => <OrderTrack key={o.id} o={o} />)}</div></>)}

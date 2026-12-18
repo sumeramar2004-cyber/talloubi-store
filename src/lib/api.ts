@@ -1,5 +1,5 @@
 import {
-  collection, deleteDoc, doc, getDoc, getDocs, orderBy, query, runTransaction, setDoc, updateDoc, where, writeBatch,
+  collection, deleteDoc, doc, getDoc, getDocs, onSnapshot, orderBy, query, runTransaction, setDoc, updateDoc, where, writeBatch,
 } from 'firebase/firestore';
 import {
   createUserWithEmailAndPassword, onAuthStateChanged, sendPasswordResetEmail,
@@ -7,10 +7,10 @@ import {
 } from 'firebase/auth';
 import { auth, db, isConfigured } from './firebase';
 import { PREVIEW_CATEGORIES, PREVIEW_PRODUCTS } from './seed';
-import { cartSubtotal, makeOrderNumber, mergeSettings, orderTotal } from './logic';
+import { cartSubtotal, couponDiscount, makeOrderNumber, mergeSettings, normalizeCode, orderTotal } from './logic';
 import type {
-  BankDetails, CartLine, Category, City, DeliveryInfo, HomeAd, Order, OrderStatus, PaymentMethod, PaymentStatus,
-  Product, Role, StoreSettings, UserProfile,
+  BankDetails, CartLine, Category, City, Coupon, DeliveryInfo, HomeAd, Order, OrderStatus, PaymentMethod, PaymentStatus,
+  Product, Role, StockAlert, StoreSettings, UserProfile,
 } from './types';
 
 export class StockError extends Error {
@@ -28,11 +28,12 @@ const LS = 'talloubi-preview-v1';
 interface PreviewDb {
   categories: Category[]; products: Product[]; orders: Order[]; users: UserProfile[]; me: string | null;
   cities: City[]; ads: HomeAd[]; settings: Partial<StoreSettings> | null; bank: BankDetails | null; proofs: Record<string, string>;
+  images: Record<string, string>; coupons: Coupon[]; favorites: Record<string, string[]>; alerts: StockAlert[];
 }
 function pdb(): PreviewDb {
   const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(LS) : null;
   // لا بيانات افتراضية للمدن أو الإعلانات أو البنك: تُضاف من لوحة الإدارة فقط
-  const empty: PreviewDb = { categories: PREVIEW_CATEGORIES, products: PREVIEW_PRODUCTS, orders: [], users: [], me: null, cities: [], ads: [], settings: null, bank: null, proofs: {} };
+  const empty: PreviewDb = { categories: PREVIEW_CATEGORIES, products: PREVIEW_PRODUCTS, orders: [], users: [], me: null, cities: [], ads: [], settings: null, bank: null, proofs: {}, images: {}, coupons: [], favorites: {}, alerts: [] };
   if (raw) try { return { ...empty, ...(JSON.parse(raw) as Partial<PreviewDb>) }; } catch { /* يعاد الإنشاء */ }
   return empty;
 }
@@ -194,6 +195,9 @@ export interface PlaceOrderInput {
   deliveryFee: number | null;
   payment: PaymentMethod;
   transferRef: string;
+  /** كود الخصم ('' بدون) والخصم الذي رآه العميل */
+  couponCode?: string;
+  discount?: number;
 }
 
 export async function placeOrder(input: PlaceOrderInput): Promise<Order> {
@@ -203,17 +207,28 @@ export async function placeOrder(input: PlaceOrderInput): Promise<Order> {
   const transferRef = payment === 'bank' ? input.transferRef.trim().slice(0, 64) : '';
   const subtotal = cartSubtotal(lines);
   const fee = cityId ? deliveryFee : null;
+  const couponCode = normalizeCode(input.couponCode ?? '');
+  const discount = couponCode ? (input.discount ?? 0) : 0;
+  const checkCoupon = (c: Coupon | null) => {
+    if (!couponCode) return;
+    const r = couponDiscount(c, subtotal);
+    if (r.error) throw new CheckoutChanged(r.error);
+    if (r.discount !== discount) throw new CheckoutChanged('تغيّرت قيمة الخصم، راجع الإجمالي ثم أكّد الطلب');
+  };
   const base: Omit<Order, 'id'> = {
     number: makeOrderNumber(), uid, lines, subtotal, delivery,
     payment, status: 'new' as OrderStatus,
     hasPreorder: lines.some((l) => l.preorder), createdAt: Date.now(),
-    cityId, deliveryFee: fee, total: orderTotal(subtotal, fee),
+    cityId, deliveryFee: fee, total: orderTotal(subtotal, fee, discount), couponCode, discount,
     paymentStatus: payment === 'bank' && transferRef ? 'pending_review' : 'unpaid',
     transferRef, hasProof: false,
   };
 
   if (!db) {
     const d = pdb();
+    const pc = couponCode ? d.coupons.find((c) => c.code === couponCode) ?? null : null;
+    checkCoupon(pc);
+    if (pc) pc.uses += 1;
     if (cityId) {
       const c = d.cities.find((x) => x.id === cityId);
       if (!c || !c.active) throw new CheckoutChanged('هذه المدينة لم تعد متاحة للتوصيل، اختر مدينة أخرى');
@@ -245,6 +260,9 @@ export async function placeOrder(input: PlaceOrderInput): Promise<Order> {
       if (cd.fee !== fee) throw new CheckoutChanged(`تغيّر سعر التوصيل إلى ${cd.fee} د.ل، راجع الإجمالي ثم أكّد الطلب`);
       if (cd.name !== delivery.city) throw new CheckoutChanged('تغيّرت بيانات المدينة، أعد اختيارها');
     }
+    const couponRef = couponCode ? doc(db!, 'coupons', couponCode) : null;
+    const csnap = couponRef ? await tx.get(couponRef) : null;
+    checkCoupon(csnap?.exists() ? (csnap.data() as Coupon) : null);
     const pids = [...new Set(lines.map((l) => l.productId))];
     const psnaps = await Promise.all(pids.map((id) => tx.get(doc(db!, 'products', id))));
     for (const l of lines) {
@@ -260,6 +278,7 @@ export async function placeOrder(input: PlaceOrderInput): Promise<Order> {
       if (have < stockLines[i].qty) throw new StockError(stockLines[i], have);
     });
     snaps.forEach((s, i) => tx.update(refs[i], { qty: (s.data()!.qty as number) - stockLines[i].qty, lastOrder: orderRef.id }));
+    if (couponRef && csnap) tx.update(couponRef, { uses: ((csnap.data()!.uses as number) ?? 0) + 1, lastOrder: orderRef.id });
     tx.set(orderRef, base);
   });
   return { id: orderRef.id, ...base };
@@ -299,7 +318,7 @@ export async function reviewPayment(orderId: string, paymentStatus: PaymentStatu
 
 /** للمدير فما فوق: تحديد سعر التوصيل لطلب (مثلاً «مدينة أخرى») — يُحفظ داخل الطلب */
 export async function setOrderFee(o: Order, fee: number | null): Promise<Partial<Order>> {
-  const patch = { deliveryFee: fee, total: orderTotal(o.subtotal, fee) };
+  const patch = { deliveryFee: fee, total: orderTotal(o.subtotal, fee, o.discount ?? 0) };
   if (!db) { const d = pdb(); const x = d.orders.find((y) => y.id === o.id); if (x) Object.assign(x, patch); psave(d); return patch; }
   await updateDoc(doc(db, 'orders', o.id), patch);
   return patch;
@@ -319,8 +338,164 @@ export async function allOrders(): Promise<Order[]> {
 }
 
 export async function setOrderStatus(id: string, status: OrderStatus): Promise<void> {
+  if (status === 'cancelled') throw new Error('استخدم زر إلغاء الطلب');
   if (!db) { const d = pdb(); const o = d.orders.find((x) => x.id === id); if (o) o.status = status; psave(d); return; }
   await updateDoc(doc(db, 'orders', id), { status });
+}
+
+export async function getOrder(id: string): Promise<Order | null> {
+  if (!db) return pdb().orders.find((o) => o.id === id) ?? null;
+  const snap = await getDoc(doc(db, 'orders', id));
+  return snap.exists() ? ({ id: snap.id, ...(snap.data() as Omit<Order, 'id'>) }) : null;
+}
+
+/**
+ * الموظف فما فوق: إلغاء الطلب وإعادة الكميات للمخزون في معاملة واحدة.
+ * يُستخدم أيضاً لإعادة مخزون طلب ألغاه العميل (restocked=false).
+ */
+export async function cancelAndRestock(o: Order): Promise<Partial<Order>> {
+  if (o.status === 'cancelled' && o.restocked !== false) return {};
+  const patch: Partial<Order> = { status: 'cancelled', restocked: true, cancelledBy: o.cancelledBy ?? 'admin' };
+  const stockLines = o.lines.filter((l) => !l.preorder);
+  if (!db) {
+    const d = pdb(); const x = d.orders.find((y) => y.id === o.id);
+    for (const l of stockLines) { const v = d.products.find((p) => p.id === l.productId)?.variants.find((y) => y.id === l.variantId); if (v) v.stock += l.qty; }
+    if (x) Object.assign(x, patch); psave(d); return patch;
+  }
+  await runTransaction(db, async (tx) => {
+    const ref = doc(db!, 'orders', o.id);
+    const cur = await tx.get(ref);
+    const c = cur.data() as Order | undefined;
+    if (!c) throw new Error('الطلب غير موجود');
+    if (c.status === 'cancelled' && c.restocked !== false) throw new Error('الطلب ملغي وأُعيد مخزونه من قبل');
+    // نجمع الكميات لكل لون، ثم نقرأ ونحدّث
+    const qty = new Map<string, number>();
+    for (const l of c.lines.filter((x) => !x.preorder)) qty.set(stockId(l.productId, l.variantId), (qty.get(stockId(l.productId, l.variantId)) ?? 0) + l.qty);
+    const ids = [...qty.keys()];
+    const snaps = await Promise.all(ids.map((id) => tx.get(doc(db!, 'stock', id))));
+    snaps.forEach((s, i) => { if (s.exists()) tx.update(s.ref, { qty: ((s.data().qty as number) ?? 0) + qty.get(ids[i])!, lastOrder: null }); });
+    tx.update(ref, { status: 'cancelled', restocked: true, cancelledBy: c.cancelledBy ?? 'admin' });
+  });
+  return patch;
+}
+
+/** العميل يلغي طلبه قبل التأكيد. إعادة المخزون تتم تلقائياً عند فتح الإدارة للوحة الطلبات. */
+export async function customerCancel(o: Order): Promise<Partial<Order>> {
+  const patch: Partial<Order> = { status: 'cancelled', restocked: false, cancelledBy: 'customer' };
+  if (!db) { return cancelAndRestock({ ...o, cancelledBy: 'customer' }); }
+  await updateDoc(doc(db, 'orders', o.id), patch);
+  return patch;
+}
+
+/** متابعة مباشرة للطلبات (للموظف فما فوق). في وضع المعاينة: تحديث كل 4 ثوانٍ */
+export function watchOrders(cb: (orders: Order[]) => void, onError?: (e: unknown) => void): () => void {
+  if (!db) {
+    const tick = () => cb(pdb().orders); tick();
+    const t = window.setInterval(tick, 4000); return () => window.clearInterval(t);
+  }
+  return onSnapshot(query(collection(db, 'orders'), orderBy('createdAt', 'desc')),
+    (snap) => cb(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Order, 'id'>) }))), onError);
+}
+
+/* ------------------------------------------------------------------ */
+/* صور المنتجات: كل صورة مستند مستقل (productImages) ويُشار إليها بـ fs:ID  */
+/* ------------------------------------------------------------------ */
+export const IMG_REF = 'fs:';
+const imageCache = new Map<string, Promise<string>>();
+
+export async function uploadProductImage(dataUrl: string): Promise<string> {
+  if (!db) { const d = pdb(); const id = newId('img'); d.images[id] = dataUrl; psave(d); return IMG_REF + id; }
+  const ref = doc(collection(db, 'productImages'));
+  await setDoc(ref, { data: dataUrl, createdAt: Date.now() });
+  imageCache.set(ref.id, Promise.resolve(dataUrl));
+  return IMG_REF + ref.id;
+}
+
+/** يحوّل مرجع الصورة إلى رابط قابل للعرض (مع ذاكرة مؤقتة) */
+export function resolveImage(src: string): Promise<string> {
+  if (!src.startsWith(IMG_REF)) return Promise.resolve(src);
+  const id = src.slice(IMG_REF.length);
+  let p = imageCache.get(id);
+  if (!p) {
+    p = !db ? Promise.resolve(pdb().images[id] ?? '')
+      : getDoc(doc(db, 'productImages', id)).then((s) => (s.exists() ? (s.data().data as string) : ''));
+    p.catch(() => imageCache.delete(id));
+    imageCache.set(id, p);
+  }
+  return p;
+}
+
+export async function deleteProductImage(src: string): Promise<void> {
+  if (!src.startsWith(IMG_REF)) return;
+  const id = src.slice(IMG_REF.length); imageCache.delete(id);
+  if (!db) { const d = pdb(); delete d.images[id]; psave(d); return; }
+  await deleteDoc(doc(db, 'productImages', id));
+}
+
+/* ------------------------------------------------------------------ */
+/* أكواد الخصم                                                          */
+/* ------------------------------------------------------------------ */
+export async function getCoupon(code: string): Promise<Coupon | null> {
+  const c = normalizeCode(code); if (!c) return null;
+  if (!db) return pdb().coupons.find((x) => x.code === c) ?? null;
+  try { const s = await getDoc(doc(db, 'coupons', c)); return s.exists() ? (s.data() as Coupon) : null; } catch { return null; }
+}
+
+export async function listCoupons(): Promise<Coupon[]> {
+  if (!db) return pdb().coupons;
+  const snap = await getDocs(collection(db, 'coupons'));
+  return snap.docs.map((d) => d.data() as Coupon);
+}
+
+export async function saveCoupon(c: Coupon): Promise<void> {
+  const code = normalizeCode(c.code);
+  const data: Coupon = { ...c, code };
+  if (!db) { const d = pdb(); const i = d.coupons.findIndex((x) => x.code === code); if (i === -1) d.coupons.push(data); else d.coupons[i] = data; psave(d); return; }
+  await setDoc(doc(db, 'coupons', code), data);
+}
+
+export async function deleteCoupon(code: string): Promise<void> {
+  if (!db) { const d = pdb(); d.coupons = d.coupons.filter((x) => x.code !== code); psave(d); return; }
+  await deleteDoc(doc(db, 'coupons', code));
+}
+
+/* ------------------------------------------------------------------ */
+/* المفضّلة و«نبّهني لما يتوفر»                                         */
+/* ------------------------------------------------------------------ */
+export async function getFavorites(uid: string): Promise<string[]> {
+  if (!db) return pdb().favorites[uid] ?? [];
+  try { const s = await getDoc(doc(db, 'favorites', uid)); return s.exists() ? ((s.data().ids as string[]) ?? []) : []; } catch { return []; }
+}
+
+export async function saveFavorites(uid: string, ids: string[]): Promise<void> {
+  const clean = [...new Set(ids)].slice(0, 200);
+  if (!db) { const d = pdb(); d.favorites[uid] = clean; psave(d); return; }
+  await setDoc(doc(db, 'favorites', uid), { ids: clean });
+}
+
+export const alertId = (uid: string, productId: string, variantId: string) => `${uid}__${productId}__${variantId}`;
+
+export async function addStockAlert(a: Omit<StockAlert, 'id'>): Promise<void> {
+  const id = alertId(a.uid, a.productId, a.variantId);
+  if (!db) { const d = pdb(); d.alerts = [...d.alerts.filter((x) => x.id !== id), { id, ...a }]; psave(d); return; }
+  await setDoc(doc(db, 'stockAlerts', id), a);
+}
+
+export async function removeStockAlert(id: string): Promise<void> {
+  if (!db) { const d = pdb(); d.alerts = d.alerts.filter((x) => x.id !== id); psave(d); return; }
+  await deleteDoc(doc(db, 'stockAlerts', id));
+}
+
+export async function myStockAlerts(uid: string): Promise<StockAlert[]> {
+  if (!db) return pdb().alerts.filter((a) => a.uid === uid);
+  const snap = await getDocs(query(collection(db, 'stockAlerts'), where('uid', '==', uid)));
+  return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<StockAlert, 'id'>) }));
+}
+
+export async function listStockAlerts(): Promise<StockAlert[]> {
+  if (!db) return pdb().alerts;
+  const snap = await getDocs(collection(db, 'stockAlerts'));
+  return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<StockAlert, 'id'>) })).sort((a, b) => a.createdAt - b.createdAt);
 }
 
 /* ------------------------------------------------------------------ */

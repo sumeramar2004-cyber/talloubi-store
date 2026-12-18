@@ -17,16 +17,17 @@ const TABS: { to: string; label: string; icon: IconName; match: string[] }[] = [
 const TITLES: [string, string][] = [
   ['/shop', 'المنتجات'], ['/categories', 'التصنيفات'], ['/product', 'تفاصيل المنتج'], ['/cart', 'السلة'],
   ['/checkout', 'إتمام الطلب'], ['/login', 'حسابي'], ['/account', 'حسابي'], ['/order', 'طلبك'],
-  ['/preorders', 'الحجز المسبق'], ['/admin', 'لوحة الإدارة'], ['/page', 'طلوبي'],
+  ['/preorders', 'الحجز المسبق'], ['/admin', 'لوحة الإدارة'], ['/page', 'طلوبي'], ['/favorites', 'المفضّلة'],
 ];
 
 export function Layout() {
   const { pathname } = useLocation();
   const nav = useNavigate();
-  const { count, toast, user, settings } = useStore();
+  const { count, toast, user, settings, attention } = useStore();
+  const alertN = attention.newOrders + attention.reviews;
   const isHome = pathname === '/home';
   const title = TITLES.find(([p]) => pathname.startsWith(p))?.[1] ?? '';
-  const showBack = /^\/(product|checkout|order|admin|login|preorders|categories|page)/.test(pathname);
+  const showBack = /^\/(product|checkout|order|admin|login|preorders|categories|page|favorites)/.test(pathname);
   const showFooter = /^\/(home|shop|categories|preorders|account|page)/.test(pathname);
   const wa = settings.contact.whatsapp || WHATSAPP;
 
@@ -49,7 +50,7 @@ export function Layout() {
           {!isHome && <h1 className="topbar-title">{title}</h1>}
           <nav className="top-links" aria-label="روابط سطح المكتب">
             {TABS.map((t) => <NavLink key={t.to} to={t.to}>{t.label}</NavLink>)}
-            {hasRole(user?.role, 'staff') && <NavLink to="/admin">الإدارة</NavLink>}
+            {hasRole(user?.role, 'staff') && <NavLink to="/admin">الإدارة{alertN > 0 && <span className="nav-count">{alertN}</span>}</NavLink>}
           </nav>
           <Link to="/shop?focus=1" className="icon-btn" aria-label="بحث"><Icon name="search" /></Link>
         </div>
@@ -68,6 +69,7 @@ export function Layout() {
               <span className="tab-ic"><Icon name={t.icon} /></span>
               {t.label}
               {t.to === '/cart' && count > 0 && <span className="badge" aria-label={`${count} في السلة`}>{count}</span>}
+              {t.to === '/account' && alertN > 0 && <span className="badge" aria-label={`${alertN} طلبات تحتاج انتباهك`}>{alertN}</span>}
             </NavLink>
           );
         })}

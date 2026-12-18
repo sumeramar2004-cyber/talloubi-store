@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { getSettings, listCategories, listCities, listProducts, onUser } from './api';
-import { addLine, cartCount, cartSubtotal, DEFAULT_SETTINGS, setLineQty } from './logic';
-import type { CartLine, Category, City, Product, StoreSettings, UserProfile } from './types';
+import { getFavorites, getSettings, listCategories, listCities, listProducts, onUser, saveFavorites, watchOrders } from './api';
+import { addLine, cartCount, cartSubtotal, DEFAULT_SETTINGS, hasRole, paymentStatusOf, setLineQty } from './logic';
+import type { CartLine, Category, City, Order, Product, StoreSettings, UserProfile } from './types';
 
 interface StoreValue {
   user: UserProfile | null;
@@ -25,6 +25,33 @@ interface StoreValue {
   clearCart: () => void;
   toast: string | null;
   showToast: (msg: string) => void;
+  /** تم تحميل سلة المستخدم الحالي من الجهاز */
+  cartReady: boolean;
+  /** معرّفات المنتجات المفضّلة للمستخدم المسجّل */
+  favorites: string[];
+  /** يضيف أو يزيل من المفضّلة؛ يُرجع false للزائر */
+  toggleFavorite: (productId: string) => boolean;
+  /** للموظف فما فوق: كل الطلبات بتحديث مباشر (null أثناء التحميل) */
+  liveOrders: Order[] | null;
+  /** عدد ما يحتاج انتباه الإدارة: طلبات جديدة + حوالات بانتظار المراجعة */
+  attention: { newOrders: number; reviews: number };
+}
+
+/** نغمة قصيرة عند وصول طلب جديد (بدون ملفات صوتية) */
+function chime() {
+  try {
+    const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const ac = new Ctx();
+    [880, 1320].forEach((f, i) => {
+      const o = ac.createOscillator(); const g = ac.createGain();
+      o.frequency.value = f; o.type = 'sine';
+      g.gain.setValueAtTime(0.0001, ac.currentTime + i * 0.18);
+      g.gain.exponentialRampToValueAtTime(0.25, ac.currentTime + i * 0.18 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + i * 0.18 + 0.3);
+      o.connect(g).connect(ac.destination); o.start(ac.currentTime + i * 0.18); o.stop(ac.currentTime + i * 0.18 + 0.32);
+    });
+    window.setTimeout(() => void ac.close(), 1000);
+  } catch { /* المتصفح يمنع الصوت قبل أي تفاعل */ }
 }
 
 const Ctx = createContext<StoreValue | null>(null);
@@ -49,6 +76,31 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [cart, setCart] = useState<CartLine[]>([]);
   const [toast, setToast] = useState<string | null>(null);
   const cartOwner = useRef<string | null>(null);
+  const [favorites, setFavorites] = useState<string[]>([]);
+  const [liveOrders, setLiveOrders] = useState<Order[] | null>(null);
+  const seenOrders = useRef<Set<string> | null>(null);
+  const isStaff = hasRole(user?.role, 'staff');
+
+  // المفضّلة: تُحمّل عند الدخول
+  useEffect(() => {
+    if (!user) { setFavorites([]); return; }
+    let live = true; void getFavorites(user.uid).then((f) => { if (live) setFavorites(f); });
+    return () => { live = false; };
+  }, [user?.uid]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // الطلبات المباشرة للإدارة + تنبيه صوتي عند وصول طلب جديد
+  useEffect(() => {
+    if (!isStaff) { setLiveOrders(null); seenOrders.current = null; return; }
+    return watchOrders((list) => {
+      const seen = seenOrders.current;
+      if (seen) {
+        const fresh = list.filter((o) => !seen.has(o.id) && o.status === 'new');
+        if (fresh.length) { chime(); showToast(fresh.length === 1 ? `طلب جديد #${fresh[0].number}` : `${fresh.length} طلبات جديدة`); }
+      }
+      seenOrders.current = new Set(list.map((o) => o.id));
+      setLiveOrders(list);
+    }, () => setLiveOrders([]));
+  }, [isStaff]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => onUser((u) => { setUser(u); setAuthReady(true); }), []);
 
@@ -102,6 +154,29 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return true;
   }, [user]);
 
+  const toggleFavorite = useCallback((id: string) => {
+    if (!user) return false;
+    setFavorites((f) => {
+      const next = f.includes(id) ? f.filter((x) => x !== id) : [...f, id];
+      void saveFavorites(user.uid, next).catch(() => showToast('تعذّر حفظ المفضّلة'));
+      return next;
+    });
+    return true;
+  }, [user, showToast]);
+
+  const attention = useMemo(() => ({
+    newOrders: liveOrders?.filter((o) => o.status === 'new').length ?? 0,
+    reviews: liveOrders?.filter((o) => paymentStatusOf(o) === 'pending_review' && o.status !== 'cancelled').length ?? 0,
+  }), [liveOrders]);
+
+  // عنوان الصفحة يعرض عدد ما يحتاج انتباه الإدارة
+  useEffect(() => {
+    const n = attention.newOrders + attention.reviews;
+    document.title = n ? `(${n}) طلوبي | TALLOUBI` : 'طلوبي | TALLOUBI';
+  }, [attention]);
+
+  // يصبح صحيحاً بعد أن يحمّل التأثير أعلاه سلة المستخدم الحالي (setCart يعيد الرسم)
+  const cartReady = authReady && cartOwner.current === (user?.uid ?? null);
   const value = useMemo<StoreValue>(() => ({
     user, authReady, categories, products, cities, settings, catalogReady, catalogError, reloadCatalog, reloadSettings,
     cart: user ? cart : [], count: user ? cartCount(cart) : 0, subtotal: user ? cartSubtotal(cart) : 0,
@@ -109,8 +184,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setQty: (pid, vid, q) => setCart((c) => setLineQty(c, pid, vid, q)),
     updateLine: (pid, vid, patch) => setCart((c) => c.map((l) => (l.productId === pid && l.variantId === vid ? { ...l, ...patch } : l))),
     clearCart: () => setCart([]),
-    toast, showToast,
-  }), [user, authReady, categories, products, cities, settings, catalogReady, catalogError, reloadCatalog, reloadSettings, cart, addToCart, toast, showToast]);
+    toast, showToast, favorites, toggleFavorite, liveOrders, attention, cartReady,
+  }), [cartReady, user, authReady, categories, products, cities, settings, catalogReady, catalogError, reloadCatalog, reloadSettings, cart, addToCart, toast, showToast, favorites, toggleFavorite, liveOrders, attention]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

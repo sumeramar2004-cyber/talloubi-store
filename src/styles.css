@@ -353,3 +353,79 @@ fieldset.plain { border: 0; padding: 0; margin: 0; display: grid; gap: 12px; min
   .site-foot { grid-template-columns: 1.3fr 1fr 1fr; margin: 40px 16px 0; border-radius: 28px; padding: 30px; }
   .sf-copy { grid-column: 1 / -1; }
 }
+
+/* ===== المفضّلة ===== */
+.pcard-wrap { position: relative; }
+.fav-btn { position: absolute; top: 8px; left: 8px; z-index: 2; width: 38px; height: 38px; border-radius: 50%; border: 0; display: grid; place-items: center;
+  background: rgba(255,255,255,.92); color: var(--ink-2); box-shadow: 0 2px 8px rgba(0,0,0,.08); }
+.fav-btn.on { color: var(--brand); } .fav-btn.on svg { fill: currentColor; }
+.fav-btn.inline { position: static; flex: none; width: 44px; height: 44px; background: var(--cream); box-shadow: none; }
+.pd-title { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+
+/* ===== الصور المخزّنة ===== */
+.img-loading { display: block; width: 100%; height: 100%; min-height: 60px; background: linear-gradient(90deg, var(--cream-2), var(--cream), var(--cream-2)); background-size: 200% 100%; animation: shimmer 1.2s linear infinite; }
+@keyframes shimmer { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .img-loading { animation: none; } }
+.gallery-strip .img-loading { flex: 0 0 100%; aspect-ratio: 1; }
+.img-manager { display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 8px; }
+.img-tile, .img-add { position: relative; aspect-ratio: 1; border-radius: 14px; overflow: hidden; background: var(--cream-2); }
+.img-tile img { width: 100%; height: 100%; object-fit: cover; }
+.img-n { position: absolute; top: 4px; right: 4px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 99px; background: rgba(30,26,26,.75); color: #fff; font-size: 11px; display: grid; place-items: center; }
+.img-acts { position: absolute; bottom: 4px; left: 4px; display: flex; gap: 4px; }
+.img-acts button { width: 30px; height: 30px; border-radius: 10px; border: 0; background: rgba(255,255,255,.92); display: grid; place-items: center; color: var(--ink); }
+.img-add { border: 2px dashed var(--line); display: grid; place-items: center; align-content: center; gap: 2px; color: var(--brand); }
+.img-add small { font-size: 11px; }
+
+/* ===== كود الخصم ===== */
+.coupon-row { display: flex; gap: 8px; } .coupon-row input { flex: 1; min-width: 0; }
+.coupon-on { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-radius: var(--r-sm); background: var(--ok-bg); color: var(--ok); font-size: 14px; }
+.coupon-on span { flex: 1; color: var(--ink); }
+.summary .discount, .money .discount { color: var(--ok); }
+
+/* ===== الطلبات ===== */
+.order-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.btn.danger { color: #B3261E; border-color: #F2C9C5; }
+.nav-count { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; margin-inline-start: 6px; border-radius: 99px; background: var(--brand); color: #fff; font-size: 11px; font-weight: 700; }
+.alert-row { display: flex; align-items: center; gap: 6px; padding: 6px 0; border-top: 1px solid var(--line-2); }
+.alert-row > span { flex: 1; } .alert-row small { display: block; color: var(--muted); font-size: 12px; }
+
+/* ===== المبيعات ===== */
+.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.tile { background: var(--cream); border-radius: var(--r-md); padding: 14px; display: grid; gap: 2px; }
+.tile small { font-size: 12px; color: var(--muted); } .tile strong { font-family: var(--f-display); font-size: 20px; color: var(--ink); } .tile span { font-size: 12px; color: var(--muted); }
+.bars { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 10px; }
+.bars li { display: grid; grid-template-columns: minmax(0, 1.2fr) 2fr auto; align-items: center; gap: 10px; font-size: 13px; }
+.bar-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
+.bar-track { height: 10px; border-radius: 99px; background: var(--cream-2); overflow: hidden; }
+.bar-fill { display: block; height: 100%; border-radius: 99px; background: var(--brand); }
+.bar-val { color: var(--ink); font-weight: 600; white-space: nowrap; }
+.low-stock { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+.low-stock li { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 14px; }
+@media (min-width: 720px) { .tiles { grid-template-columns: repeat(4, 1fr); } }
+
+/* ===== الفاتورة ===== */
+.invoice-page { max-width: 760px; margin: 0 auto; padding: 16px; }
+.inv-tools { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 14px; }
+.invoice { background: #fff; border: 1px solid var(--line); border-radius: var(--r-md); padding: 22px; display: grid; gap: 18px; font-size: 14px; }
+.inv-head { display: flex; justify-content: space-between; align-items: center; gap: 16px; border-bottom: 2px solid var(--brand); padding-bottom: 14px; }
+.inv-head img { width: 110px; } .inv-head h1 { font-size: 20px; color: var(--brand); } .inv-head p { margin: 2px 0 0; color: var(--muted); }
+.inv-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.inv-grid h2 { font-size: 13px; color: var(--muted); margin-bottom: 4px; } .inv-grid p { margin: 2px 0; }
+.ltr-right { text-align: right; }
+.inv-table { width: 100%; border-collapse: collapse; }
+.inv-table th { text-align: right; font-size: 12px; color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--line); padding: 8px 4px; }
+.inv-table td { padding: 10px 4px; border-bottom: 1px solid var(--line-2); vertical-align: top; }
+.inv-table td small { display: block; color: var(--muted); font-size: 12px; }
+.inv-totals { display: grid; gap: 6px; margin-inline-start: auto; width: min(100%, 320px); }
+.inv-totals > div { display: flex; justify-content: space-between; gap: 10px; }
+.inv-totals .total { border-top: 1px solid var(--line); padding-top: 8px; font-size: 16px; }
+.inv-totals .cod { background: var(--brand-soft); border-radius: 10px; padding: 8px 10px; color: var(--brand); }
+.inv-foot { text-align: center; color: var(--muted); font-size: 12px; border-top: 1px dashed var(--line); padding-top: 12px; }
+@media (max-width: 520px) { .inv-grid { grid-template-columns: 1fr; } .invoice { padding: 16px; } }
+@media print {
+  .no-print, .bottom-nav, .topbar, .toast, .wa-fab, .preview-bar { display: none !important; }
+  body { background: #fff; }
+  .invoice-page { padding: 0; max-width: none; }
+  .invoice { border: 0; padding: 0; }
+  .inv-totals .cod { border: 1px solid var(--brand); }
+}

@@ -88,6 +88,44 @@ export interface Order {
   hasProof?: boolean;
   /** ملاحظة الإدارة على الدفع (مثلاً سبب رفض الإثبات) */
   paymentNote?: string;
+  /** كود الخصم المستخدم ('' بدون خصم) وقيمة الخصم بالدينار */
+  couponCode?: string;
+  discount?: number;
+  /** عند الإلغاء: هل أُعيدت الكميات للمخزون؟ (false = بانتظار الإعادة) */
+  restocked?: boolean;
+  cancelledBy?: 'customer' | 'admin';
+}
+
+export type CouponType = 'percent' | 'fixed';
+
+/** كود خصم (coupons/{CODE}) — يُنشأ من لوحة الإدارة */
+export interface Coupon {
+  code: string;
+  type: CouponType;
+  /** نسبة مئوية (1–100) أو مبلغ بالدينار */
+  value: number;
+  active: boolean;
+  /** أقل مجموع للطلب لتطبيق الكود (0 = بدون حد) */
+  minSubtotal: number;
+  startAt: number | null;
+  endAt: number | null;
+  /** أقصى عدد استخدامات (0 = غير محدود) */
+  maxUses: number;
+  uses: number;
+  lastOrder: string | null;
+}
+
+/** طلب «نبّهني لما يتوفر» — stockAlerts/{uid}__{productId}__{variantId} */
+export interface StockAlert {
+  id: string;
+  uid: string;
+  productId: string;
+  variantId: string;
+  productName: string;
+  variantName: string;
+  name: string;
+  phone: string;
+  createdAt: number;
 }
 
 export interface UserProfile {

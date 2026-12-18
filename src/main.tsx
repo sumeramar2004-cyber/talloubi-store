@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
 import './lib/safeStorage';
+import { initPwa } from './lib/pwa';
 import './styles.css';
 import { StoreProvider } from './lib/store';
 import { Layout } from './components/Layout';
@@ -15,6 +16,10 @@ import { Checkout } from './pages/Checkout';
 import { Account, Login, OrderDone } from './pages/Account';
 import { Admin } from './pages/Admin';
 import { InfoPage } from './pages/InfoPage';
+import { Favorites } from './pages/Favorites';
+import { Invoice } from './pages/Invoice';
+
+initPwa();
 
 function Start() {
   return sessionStorage.getItem('talloubi-welcomed') ? <Navigate to="/home" replace /> : <Welcome />;
@@ -40,7 +45,9 @@ createRoot(document.getElementById('root')!).render(
             <Route path="/order/:id" element={<OrderDone />} />
             <Route path="/admin" element={<Admin />} />
             <Route path="/page/:key" element={<InfoPage />} />
+            <Route path="/favorites" element={<Favorites />} />
           </Route>
+          <Route path="/invoice/:id" element={<Invoice />} />
           <Route path="*" element={<Navigate to="/home" replace />} />
         </Routes>
       </HashRouter>

@@ -41,18 +41,20 @@ const order = (uid, extra = {}) => {
     number: 'TL-261218-1234', uid, lines: [{ ...LINE, qty }], subtotal,
     delivery: { name: 'سارة علي', phone: '0912345678', city: 'طرابلس', address: 'حي الأندلس' },
     payment: 'cod', status: 'new', hasPreorder: false, createdAt: Date.now(),
-    cityId: 'tripoli', deliveryFee: 15, total: subtotal + 15, paymentStatus: 'unpaid', transferRef: '', hasProof: false, ...extra,
+    cityId: 'tripoli', deliveryFee: 15, total: subtotal + 15, paymentStatus: 'unpaid', transferRef: '', hasProof: false, couponCode: '', discount: 0, ...extra,
   };
 };
 const otherCity = { cityId: null, deliveryFee: null, total: null, delivery: { name: 'سارة علي', phone: '0912345678', city: 'غات', address: 'وسط المدينة' } };
 
-async function placeOrder(db, uid, extra = {}) {
+async function placeOrder(db, uid, extra = {}, { bumpCoupon = true, uses = 1 } = {}) {
   const ref = doc(collection(db, 'orders'));
   const o = order(uid, extra);
   await runTransaction(db, async (tx) => {
     const s = doc(db, 'stock', 'p1__black'); const snap = await tx.get(s);
+    const c = o.couponCode ? doc(db, 'coupons', o.couponCode) : null; const cs = c ? await tx.get(c) : null;
     const have = snap.data().qty; const qty = o.lines[0].qty; if (have < qty) throw new Error('out of stock');
     tx.update(s, { qty: have - qty, lastOrder: ref.id });
+    if (c && bumpCoupon) tx.update(c, { uses: cs.data().uses + uses, lastOrder: ref.id });
     tx.set(ref, o);
   });
   return ref.id;
@@ -207,6 +209,74 @@ await expectOk('الطلب القديم يحتفظ بسعر 15', async () => { c
 await expectDenied('طلب جديد بالسعر القديم 15 مرفوض', () => setDoc(doc(collection(cust.db, 'orders')), order(cust.uid)));
 await expectOk('المدير يحذف مدينة', () => deleteDoc(doc(admin.db, 'cities', 'misrata')));
 await expectDenied('الطلب على مدينة محذوفة مرفوض', () => setDoc(doc(collection(cust.db, 'orders')), order(cust.uid, { cityId: 'misrata', deliveryFee: 20, total: 115, delivery: { ...order(null).delivery, city: 'مصراتة' } })));
+
+console.log('الإلغاء وإعادة المخزون');
+const stockQty = async () => (await getDoc(doc(guest.db, 'stock', 'p1__black'))).data().qty;
+let x1, x2;
+await expectOk('طلب للإلغاء', async () => { x1 = await placeOrder(cust.db, cust.uid, { ...otherCity, qty: 3 }); });
+await expectDenied('العميل لا يلغي مع restocked=true', () => updateDoc(doc(cust.db, 'orders', x1), { status: 'cancelled', restocked: true, cancelledBy: 'customer' }));
+await expectDenied('عميل آخر لا يلغي الطلب', () => updateDoc(doc(cust2.db, 'orders', x1), { status: 'cancelled', restocked: false, cancelledBy: 'customer' }));
+await expectOk('العميل يلغي طلبه الجديد', () => updateDoc(doc(cust.db, 'orders', x1), { status: 'cancelled', restocked: false, cancelledBy: 'customer' }));
+await expectDenied('العميل لا يعيد المخزون بنفسه', () => updateDoc(doc(cust.db, 'stock', 'p1__black'), { qty: 100, lastOrder: null }));
+let before;
+await expectOk('الموظف يعيد المخزون في معاملة', async () => {
+  before = await stockQty();
+  await runTransaction(staff.db, async (tx) => { const s = doc(staff.db, 'stock', 'p1__black'); const q = (await tx.get(s)).data().qty; tx.update(s, { qty: q + 3, lastOrder: null }); tx.update(doc(staff.db, 'orders', x1), { restocked: true }); });
+  if (await stockQty() !== before + 3) throw new Error('stock not restored');
+});
+await expectDenied('لا رجوع عن الإلغاء', () => updateDoc(doc(staff.db, 'orders', x1), { status: 'new' }));
+await expectOk('طلب مؤكد', async () => { x2 = await placeOrder(cust.db, cust.uid, otherCity); await updateDoc(doc(staff.db, 'orders', x2), { status: 'confirmed' }); });
+await expectDenied('العميل لا يلغي طلباً مؤكداً', () => updateDoc(doc(cust.db, 'orders', x2), { status: 'cancelled', restocked: false, cancelledBy: 'customer' }));
+await expectDenied('العميل لا يلغي طلباً حوالته قيد المراجعة', async () => { const id = await placeOrder(cust.db, cust.uid, { ...otherCity, payment: 'bank', paymentStatus: 'pending_review', transferRef: 'T1' }); await updateDoc(doc(cust.db, 'orders', id), { status: 'cancelled', restocked: false, cancelledBy: 'customer' }); });
+await expectOk('المدير يلغي ويعيد المخزون', () => updateDoc(doc(admin.db, 'orders', x2), { status: 'cancelled', restocked: true, cancelledBy: 'admin' }));
+
+console.log('أكواد الخصم');
+const COUPON = { code: 'SAVE10', type: 'percent', value: 10, active: true, minSubtotal: 0, startAt: null, endAt: null, maxUses: 0, uses: 0, lastOrder: null };
+await expectDenied('العميل لا ينشئ كود خصم', () => setDoc(doc(cust.db, 'coupons', 'SAVE10'), COUPON));
+await expectDenied('الموظف لا ينشئ كود خصم', () => setDoc(doc(staff.db, 'coupons', 'SAVE10'), COUPON));
+await expectDenied('نسبة أكبر من 100 مرفوضة', () => setDoc(doc(admin.db, 'coupons', 'SAVE10'), { ...COUPON, value: 150 }));
+await expectDenied('كود لا يطابق معرّف المستند مرفوض', () => setDoc(doc(admin.db, 'coupons', 'SAVE10'), { ...COUPON, code: 'OTHER' }));
+await expectOk('المدير ينشئ SAVE10 (10%)', () => setDoc(doc(admin.db, 'coupons', 'SAVE10'), COUPON));
+await expectOk('المدير ينشئ FIX5 (5 د.ل، حد استخدام 1)', () => setDoc(doc(admin.db, 'coupons', 'FIX5'), { ...COUPON, code: 'FIX5', type: 'fixed', value: 5, maxUses: 1 }));
+await expectOk('المدير ينشئ OLD منتهي', () => setDoc(doc(admin.db, 'coupons', 'OLD'), { ...COUPON, code: 'OLD', endAt: Date.now() - 1000 }));
+await expectOk('العميل يقرأ كوداً يعرفه', () => getDoc(doc(cust.db, 'coupons', 'SAVE10')));
+await expectDenied('العميل لا يسرد كل الأكواد', () => getDocs(collection(cust.db, 'coupons')));
+await expectDenied('الزائر لا يقرأ الأكواد', () => getDoc(doc(guest.db, 'coupons', 'SAVE10')));
+let cpn;
+await expectOk('طلب بخصم 10% (95 → 9.5)', async () => { cpn = await placeOrder(cust.db, cust.uid, { ...otherCity, couponCode: 'SAVE10', discount: 9.5 }); });
+await expectOk('عدد الاستخدام أصبح 1', async () => { const u = (await getDoc(doc(admin.db, 'coupons', 'SAVE10'))).data().uses; if (u !== 1) throw new Error('uses=' + u); });
+await expectDenied('خصم أكبر من المستحق مرفوض', () => placeOrder(cust.db, cust.uid, { ...otherCity, couponCode: 'SAVE10', discount: 50 }));
+await expectDenied('استخدام الكود بدون زيادة العداد مرفوض', () => placeOrder(cust.db, cust.uid, { ...otherCity, couponCode: 'SAVE10', discount: 9.5 }, { bumpCoupon: false }));
+await expectDenied('زيادة العداد باثنين مرفوضة', () => placeOrder(cust.db, cust.uid, { ...otherCity, couponCode: 'SAVE10', discount: 9.5 }, { uses: 2 }));
+await expectDenied('خصم بدون كود مرفوض', () => placeOrder(cust.db, cust.uid, { ...otherCity, discount: 10 }));
+await expectDenied('كود منتهي مرفوض', () => placeOrder(cust.db, cust.uid, { ...otherCity, couponCode: 'OLD', discount: 9.5 }));
+await expectDenied('العميل لا يغيّر عداد الكود بدون طلب', () => updateDoc(doc(cust.db, 'coupons', 'SAVE10'), { uses: 0, lastOrder: 'x' }));
+await expectOk('FIX5 أول استخدام', () => placeOrder(cust.db, cust.uid, { ...otherCity, couponCode: 'FIX5', discount: 5 }));
+await expectDenied('FIX5 بعد بلوغ الحد مرفوض', () => placeOrder(cust.db, cust.uid, { ...otherCity, couponCode: 'FIX5', discount: 5 }));
+await expectDenied('المدير لا يضع إجمالياً يتجاهل الخصم', () => updateDoc(doc(admin.db, 'orders', cpn), { deliveryFee: 10, total: 105 }));
+await expectOk('المدير يحدد التوصيل والإجمالي = 95 − 9.5 + 10', () => updateDoc(doc(admin.db, 'orders', cpn), { deliveryFee: 10, total: 95.5 }));
+
+console.log('صور المنتجات');
+await expectDenied('العميل لا يرفع صور منتجات', () => setDoc(doc(cust.db, 'productImages', 'i1'), { data: IMG, createdAt: 1 }));
+await expectDenied('صورة SVG مرفوضة', () => setDoc(doc(admin.db, 'productImages', 'i1'), { data: 'data:image/svg+xml;base64,AAAA', createdAt: 1 }));
+await expectOk('المدير يرفع صورة منتج', () => setDoc(doc(admin.db, 'productImages', 'i1'), { data: IMG, createdAt: 1 }));
+await expectOk('الزائر يقرأ صورة المنتج', () => getDoc(doc(guest.db, 'productImages', 'i1')));
+await expectDenied('لا تعديل للصور بعد رفعها', () => setDoc(doc(admin.db, 'productImages', 'i1'), { data: IMG, createdAt: 2 }));
+
+console.log('المفضّلة');
+await expectOk('العميل يحفظ مفضّلته', () => setDoc(doc(cust.db, 'favorites', cust.uid), { ids: ['p1'] }));
+await expectDenied('العميل لا يقرأ مفضّلة غيره', () => getDoc(doc(cust2.db, 'favorites', cust.uid)));
+await expectDenied('العميل لا يكتب مفضّلة غيره', () => setDoc(doc(cust2.db, 'favorites', cust.uid), { ids: [] }));
+await expectDenied('أكثر من 200 منتج مرفوض', () => setDoc(doc(cust.db, 'favorites', cust.uid), { ids: Array.from({ length: 201 }, (_, i) => 'p' + i) }));
+
+console.log('نبّهني لما يتوفر');
+const ALERT = { uid: cust.uid, productId: 'p1', variantId: 'black', productName: 'حقيبة', variantName: 'أسود', name: 'عميل', phone: '0912345678', createdAt: 1 };
+await expectOk('العميل يسجّل تنبيهاً', () => setDoc(doc(cust.db, 'stockAlerts', `${cust.uid}__p1__black`), ALERT));
+await expectDenied('معرّف لا يطابق المستخدم مرفوض', () => setDoc(doc(cust.db, 'stockAlerts', 'x__p1__black'), ALERT));
+await expectDenied('تنبيه باسم مستخدم آخر مرفوض', () => setDoc(doc(cust2.db, 'stockAlerts', `${cust2.uid}__p1__black`), ALERT));
+await expectDenied('عميل آخر لا يقرأ التنبيه', () => getDoc(doc(cust2.db, 'stockAlerts', `${cust.uid}__p1__black`)));
+await expectOk('الموظف يقرأ التنبيهات', () => getDocs(collection(staff.db, 'stockAlerts')));
+await expectOk('العميل يلغي تنبيهه', () => deleteDoc(doc(cust.db, 'stockAlerts', `${cust.uid}__p1__black`)));
 
 console.log('تعطيل طرق الدفع');
 await expectOk('المدير يعطّل التحويل المصرفي', () => setDoc(doc(admin.db, 'settings', 'public'), { ...SETTINGS, payments: { cod: true, bank: false } }));

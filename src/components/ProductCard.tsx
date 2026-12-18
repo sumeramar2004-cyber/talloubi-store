@@ -1,14 +1,37 @@
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import type { Product } from '../lib/types';
 import { formatPrice, isAvailable } from '../lib/logic';
+import { useStore } from '../lib/store';
+import { Icon } from './Icon';
+import { Img } from './Img';
+
+/** زر المفضّلة — الزائر يُحوَّل لتسجيل الدخول */
+export function FavButton({ id, name, className = 'fav-btn' }: { id: string; name: string; className?: string }) {
+  const { favorites, toggleFavorite, showToast } = useStore();
+  const nav = useNavigate();
+  const on = favorites.includes(id);
+  return (
+    <button type="button" className={on ? `${className} on` : className} aria-pressed={on}
+      aria-label={on ? `إزالة ${name} من المفضّلة` : `إضافة ${name} للمفضّلة`}
+      onClick={(e) => {
+        e.preventDefault(); e.stopPropagation();
+        if (!toggleFavorite(id)) { showToast('سجّل دخولك لحفظ المفضّلة'); nav(`/login?next=${encodeURIComponent(`/product/${id}`)}`); return; }
+        showToast(on ? 'أُزيل من المفضّلة' : 'أُضيف للمفضّلة ♥');
+      }}>
+      <Icon name="heart" size={18} />
+    </button>
+  );
+}
 
 export function ProductCard({ p, wide = false }: { p: Product; wide?: boolean }) {
   const available = isAvailable(p);
   const colors = p.variants.filter((v) => v.hex).slice(0, 5);
   return (
+    <div className="pcard-wrap">
+    <FavButton id={p.id} name={p.name} />
     <Link to={`/product/${p.id}`} className={wide ? 'pcard wide press' : 'pcard press'}>
       <span className="pcard-img">
-        <img src={p.images[0] ?? './brand/mascot.webp'} alt="" loading="lazy" />
+        <Img src={p.images[0] ?? './brand/mascot.webp'} alt="" loading="lazy" />
         {p.preorder && <span className="pill pill-brand">حجز مسبق</span>}
         {!p.preorder && !available && <span className="pill pill-dark">نفدت الكمية</span>}
       </span>
@@ -22,6 +45,7 @@ export function ProductCard({ p, wide = false }: { p: Product; wide?: boolean })
         )}
       </span>
     </Link>
+    </div>
   );
 }
 

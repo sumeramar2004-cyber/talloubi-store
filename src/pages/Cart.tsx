@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { Icon } from '../components/Icon';
 import { EmptyState } from '../components/ProductCard';
+import { Img } from '../components/Img';
 import { formatPrice } from '../lib/logic';
 import { useStore } from '../lib/store';
 
@@ -33,7 +34,7 @@ export function Cart() {
           const stock = l.preorder ? 99 : products.find((p) => p.id === l.productId)?.variants.find((v) => v.id === l.variantId)?.stock ?? l.qty;
           return (
             <li key={`${l.productId}-${l.variantId}`} className="line">
-              <Link to={`/product/${l.productId}`}><img src={l.image} alt="" /></Link>
+              <Link to={`/product/${l.productId}`}><Img src={l.image} alt="" /></Link>
               <div className="line-body">
                 <strong>{l.name}</strong>
                 <small>{l.variantName}{l.preorder ? ' · حجز مسبق' : ''}</small>

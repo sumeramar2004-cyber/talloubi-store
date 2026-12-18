@@ -1,14 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Icon } from '../components/Icon';
-import { EmptyState } from '../components/ProductCard';
+import { EmptyState, FavButton } from '../components/ProductCard';
+import { addStockAlert, alertId, authErrorMessage, myStockAlerts, removeStockAlert } from '../lib/api';
+import { Img } from '../components/Img';
 import { formatPrice } from '../lib/logic';
 import { useStore } from '../lib/store';
 
 export function ProductPage() {
   const { id } = useParams();
   const nav = useNavigate();
-  const { products, catalogReady, addToCart, showToast, cart, categories } = useStore();
+  const { products, catalogReady, addToCart, showToast, cart, categories, user } = useStore();
+  const [alerts, setAlerts] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    if (!user) { setAlerts(new Set()); return; }
+    void myStockAlerts(user.uid).then((l) => setAlerts(new Set(l.map((a) => a.id)))).catch(() => undefined);
+  }, [user]);
   const p = products.find((x) => x.id === id);
   const firstAvail = p ? Math.max(0, p.variants.findIndex((v) => p.preorder || v.stock > 0)) : 0;
   const [vi, setVi] = useState(firstAvail);
@@ -53,16 +60,30 @@ export function ProductPage() {
     setQty(1);
   };
 
+  const myAlert = user && v ? alertId(user.uid, p.id, v.id) : '';
+  const watching = !!myAlert && alerts.has(myAlert);
+  const notify = async () => {
+    if (!v) return;
+    if (!user) { showToast('سجّل دخولك لنبلغك عند التوفر'); nav(`/login?next=${encodeURIComponent(`/product/${p.id}`)}`); return; }
+    try {
+      if (watching) { await removeStockAlert(myAlert); setAlerts((s) => { const n = new Set(s); n.delete(myAlert); return n; }); showToast('ألغينا التنبيه'); }
+      else {
+        await addStockAlert({ uid: user.uid, productId: p.id, variantId: v.id, productName: p.name, variantName: v.name, name: user.name ?? '', phone: user.phone ?? '', createdAt: Date.now() });
+        setAlerts((s) => new Set(s).add(myAlert)); showToast('تمام! بنبلغك أول ما يتوفر ✓');
+      }
+    } catch (x) { showToast(authErrorMessage(x)); }
+  };
+
   return (
     <div className="page fade product">
       <div className="gallery">
         <div className="gallery-strip" ref={strip} onScroll={onScroll}>
-          {images.map((src, i) => <img key={i} src={src} alt={`${p.name} — صورة ${i + 1}`} />)}
+          {images.map((src, i) => <Img key={i} src={src} alt={`${p.name} — صورة ${i + 1}`} />)}
         </div>
         {images.length > 1 && (
           <div className="gallery-thumbs">
             {images.map((src, i) => (
-              <button key={i} className={i === img ? 'thumb on' : 'thumb'} onClick={() => goImg(i)} aria-label={`عرض الصورة ${i + 1}`}><img src={src} alt="" /></button>
+              <button key={i} className={i === img ? 'thumb on' : 'thumb'} onClick={() => goImg(i)} aria-label={`عرض الصورة ${i + 1}`}><Img src={src} alt="" loading="lazy" /></button>
             ))}
           </div>
         )}
@@ -70,7 +91,7 @@ export function ProductPage() {
 
       <div className="pd">
         {cat && <span className="muted sm">{cat.name}</span>}
-        <h1>{p.name}</h1>
+        <div className="pd-title"><h1>{p.name}</h1><FavButton id={p.id} name={p.name} className="fav-btn inline" /></div>
         <div className="pd-price">
           <strong>{formatPrice(p.price)}</strong>
           {p.preorder ? <span className="pill pill-brand">حجز مسبق{p.preorderEta ? ` · ${p.preorderEta}` : ''}</span>
@@ -102,14 +123,18 @@ export function ProductPage() {
       </div>
 
       <div className="action-bar">
-        <div className="qty" aria-label="الكمية">
+        {!soldOut && <div className="qty" aria-label="الكمية">
           <button aria-label="زيادة" onClick={() => setQty((q) => Math.min(q + 1, Math.max(1, max)))} disabled={qty >= max}><Icon name="plus" size={18} /></button>
           <span aria-live="polite">{qty}</span>
           <button aria-label="إنقاص" onClick={() => setQty((q) => Math.max(1, q - 1))} disabled={qty <= 1}><Icon name="minus" size={18} /></button>
-        </div>
-        <button className="btn btn-brand grow press" onClick={add} disabled={max <= 0}>
-          {soldOut ? 'نفدت الكمية' : max <= 0 ? 'كل الكمية في سلتك' : `${p.preorder ? 'احجز الآن' : 'أضف إلى السلة'} · ${formatPrice(p.price * qty)}`}
-        </button>
+        </div>}
+        {soldOut ? (
+          <button className={watching ? 'btn btn-outline grow press' : 'btn btn-brand grow press'} aria-pressed={watching} title={watching ? 'اضغط لإلغاء التنبيه' : undefined} onClick={() => void notify()}>
+            <Icon name="bell" size={18} /> {watching ? 'سنبلغك عند التوفر ✓ (إلغاء)' : 'نبّهني لما يتوفر'}
+          </button>
+        ) : <button className="btn btn-brand grow press" onClick={add} disabled={max <= 0}>
+          {max <= 0 ? 'كل الكمية في سلتك' : `${p.preorder ? 'احجز الآن' : 'أضف إلى السلة'} · ${formatPrice(p.price * qty)}`}
+        </button>}
       </div>
     </div>
   );

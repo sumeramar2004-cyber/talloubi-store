@@ -1,5 +1,5 @@
 import type {
-  BankDetails, CartLine, City, DeliveryInfo, HomeAd, Order, OrderStatus, PaymentMethod, PaymentStatus, Product, Role, StoreSettings,
+  BankDetails, CartLine, City, Coupon, DeliveryInfo, HomeAd, Order, OrderStatus, PaymentMethod, PaymentStatus, Product, Role, StoreSettings,
 } from './types';
 
 /** «95 د.ل» */
@@ -189,9 +189,87 @@ export function paymentStatusOf(o: Pick<Order, 'paymentStatus'>): PaymentStatus 
   return o.paymentStatus ?? 'unpaid';
 }
 
-/** الإجمالي = المجموع + التوصيل؛ null إذا لم يُحدَّد سعر التوصيل بعد. (بدون تقريب لتطابق تحقق قواعد الأمان) */
-export function orderTotal(subtotal: number, fee: number | null): number | null {
-  return fee === null ? null : subtotal + fee;
+/** الإجمالي = المجموع − الخصم + التوصيل؛ null إذا لم يُحدَّد سعر التوصيل بعد. (نفس ترتيب العمليات في قواعد الأمان) */
+export function orderTotal(subtotal: number, fee: number | null, discount = 0): number | null {
+  return fee === null ? null : subtotal - discount + fee;
+}
+
+/** يوحّد كود الخصم: أحرف إنجليزية كبيرة وأرقام و - _ فقط */
+export function normalizeCode(s: string): string {
+  return s.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 24);
+}
+
+/** قيمة الخصم لكود على مجموع معيّن، أو رسالة خطأ بالعربي. (نفس الحساب في قواعد الأمان) */
+export function couponDiscount(c: Coupon | null, subtotal: number, now = Date.now()): { discount: number; error?: string } {
+  if (!c || !c.active) return { discount: 0, error: 'كود الخصم غير صحيح أو غير مفعّل' };
+  if (c.startAt != null && c.startAt > now) return { discount: 0, error: 'كود الخصم لم يبدأ بعد' };
+  if (c.endAt != null && c.endAt < now) return { discount: 0, error: 'انتهت صلاحية كود الخصم' };
+  if (c.maxUses > 0 && c.uses >= c.maxUses) return { discount: 0, error: 'انتهت استخدامات كود الخصم' };
+  if (subtotal < c.minSubtotal) return { discount: 0, error: `الكود يتطلب طلباً بقيمة ${formatPrice(c.minSubtotal)} على الأقل` };
+  const discount = c.type === 'percent' ? Math.round(subtotal * c.value) / 100 : Math.min(c.value, subtotal);
+  return { discount };
+}
+
+/* ------------------------------------------------------------------ */
+/* إحصائيات المبيعات                                                    */
+/* ------------------------------------------------------------------ */
+export interface SalesStats {
+  today: { orders: number; sales: number };
+  week: { orders: number; sales: number };
+  month: { orders: number; sales: number };
+  avgOrder: number;
+  cancelled: number;
+  topProducts: { id: string; name: string; qty: number; sales: number }[];
+  byCity: { city: string; orders: number }[];
+  byPayment: { method: PaymentMethod; orders: number }[];
+  lowStock: { productId: string; name: string; variant: string; stock: number }[];
+  pendingReview: number;
+  pendingFee: number;
+}
+
+/** المبيعات = مجموع المنتجات بعد الخصم (بدون التوصيل) للطلبات غير الملغاة */
+export function salesStats(orders: Order[], products: Product[], now = Date.now(), lowAt = 2): SalesStats {
+  const d = new Date(now);
+  const dayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const weekStart = dayStart - 6 * 86400000;
+  const monthStart = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
+  const live = orders.filter((o) => o.status !== 'cancelled');
+  const net = (o: Order) => o.subtotal - (o.discount ?? 0);
+  const sum = (from: number) => {
+    const l = live.filter((o) => o.createdAt >= from);
+    return { orders: l.length, sales: Math.round(l.reduce((s, o) => s + net(o), 0) * 100) / 100 };
+  };
+  const prod = new Map<string, { id: string; name: string; qty: number; sales: number }>();
+  const city = new Map<string, number>();
+  const pay = new Map<PaymentMethod, number>();
+  for (const o of live) {
+    for (const l of o.lines) {
+      const x = prod.get(l.productId) ?? { id: l.productId, name: l.name, qty: 0, sales: 0 };
+      x.qty += l.qty; x.sales += l.price * l.qty; prod.set(l.productId, x);
+    }
+    city.set(o.delivery.city || '—', (city.get(o.delivery.city || '—') ?? 0) + 1);
+    pay.set(o.payment, (pay.get(o.payment) ?? 0) + 1);
+  }
+  const lowStock = products.filter((p) => p.active && !p.preorder)
+    .flatMap((p) => p.variants.filter((v) => v.stock <= lowAt).map((v) => ({ productId: p.id, name: p.name, variant: v.name, stock: v.stock })))
+    .sort((a, b) => a.stock - b.stock);
+  return {
+    today: sum(dayStart), week: sum(weekStart), month: sum(monthStart),
+    avgOrder: live.length ? Math.round((live.reduce((s, o) => s + net(o), 0) / live.length) * 100) / 100 : 0,
+    cancelled: orders.length - live.length,
+    topProducts: [...prod.values()].sort((a, b) => b.qty - a.qty).slice(0, 5),
+    byCity: [...city.entries()].map(([c, n]) => ({ city: c, orders: n })).sort((a, b) => b.orders - a.orders).slice(0, 8),
+    byPayment: [...pay.entries()].map(([m, n]) => ({ method: m, orders: n })),
+    lowStock,
+    pendingReview: orders.filter((o) => o.paymentStatus === 'pending_review').length,
+    pendingFee: live.filter((o) => o.deliveryFee === null).length,
+  };
+}
+
+/** هل يمكن للعميل إلغاء طلبه بنفسه؟ (قبل التأكيد، وبدون حوالة مرسلة أو مدفوعة) */
+export function customerCanCancel(o: Order): boolean {
+  const ps = o.paymentStatus ?? 'unpaid';
+  return o.status === 'new' && (ps === 'unpaid' || ps === 'rejected');
 }
 
 /** المدن المفعّلة مرتبة */
@@ -249,6 +327,7 @@ export function validateSignup(f: SignupForm): Partial<Record<keyof SignupForm, 
 
 /** تنبيهات للإدارة: أسعار في الطلب تختلف عن أسعار المنتجات الحالية أو مجموع غير مطابق */
 export function orderPriceIssues(o: Pick<Order, 'lines' | 'subtotal'>, products: Product[]): string[] {
+  // ملاحظة: الخصم تتحقق منه قواعد الأمان مقابل الكود نفسه
   const issues: string[] = [];
   for (const l of o.lines) {
     const p = products.find((x) => x.id === l.productId);
