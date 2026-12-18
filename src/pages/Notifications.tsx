@@ -7,7 +7,7 @@ import { useStore } from '../lib/store';
 const ICON: Record<string, IconName> = { order: 'box', payment: 'bank', promo: 'tag', product: 'star', stock: 'bell' };
 const when = (ms: number) => {
   const m = Math.round((Date.now() - ms) / 60000);
-  if (m < 1) return 'توا';
+  if (m < 1) return 'الآن';
   if (m < 60) return `منذ ${m} دقيقة`;
   if (m < 1440) return `منذ ${Math.round(m / 60)} ساعة`;
   return new Date(ms).toLocaleDateString('ar-LY', { day: 'numeric', month: 'short' });
@@ -27,11 +27,11 @@ export function Notifications() {
     <div className="page fade">
       {items.length > 0 && (
         <div className="row-between">
-          <span className="muted sm">{unread ? `عندك ${unread} جديد` : 'قريت كل شي 👌'}</span>
-          {unread > 0 && <button className="link-btn sm" onClick={markAllRead}>علّمها كلها مقروءة</button>}
+          <span className="muted sm">{unread ? `${unread} غير مقروء` : 'جميع الإشعارات مقروءة'}</span>
+          {unread > 0 && <button className="link-btn sm" onClick={markAllRead}>تحديد الكل كمقروء</button>}
         </div>
       )}
-      {!items.length ? <EmptyState mood="quiet" say="الدنيا رايقة…" title="ما فيش إشعارات توا" text="أي جديد على طلباتك أو عروضنا، طلوبي يبلغك بيه هنا أول بأول." action={<Link to="/shop" className="btn btn-brand">شوف الجديد في المتجر</Link>} /> : (
+      {!items.length ? <EmptyState mood="quiet" title="لا توجد إشعارات" text="ستصلك هنا تحديثات طلباتك وعروض المتجر." action={<Link to="/shop" className="btn btn-brand">تصفّح المنتجات</Link>} /> : (
         <ul className="notifs">
           {items.map((n) => (
             <li key={n.id} className={n.read ? 'notif' : 'notif unread'}>

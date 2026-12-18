@@ -47,7 +47,7 @@ export function ProductPage() {
   }, [p, variantImage]);
 
   if (!catalogReady) return <div className="page"><div className="skel tall" /></div>;
-  if (!p) return <div className="page"><EmptyState mood="search" say="وين مشى؟" title="المنتج هذا مش موجود" text="يمكن انشال أو تغيّر رابطه. عندنا غيره هلبا، شوفهم!" action={<button className="btn btn-brand" onClick={() => nav('/shop')}>شوف المنتجات</button>} /></div>;
+  if (!p) return <div className="page"><EmptyState mood="search" title="المنتج غير متاح" text="ربما أُزيل المنتج أو تغيّر رابطه. يمكنك تصفّح المنتجات المتوفرة." action={<button className="btn btn-brand" onClick={() => nav('/shop')}>تصفّح المنتجات</button>} /></div>;
 
   const v = p.variants[vi] ?? p.variants[0];
   const inCart = cart.find((l) => l.productId === p.id && l.variantId === v?.id)?.qty ?? 0;
@@ -64,9 +64,9 @@ export function ProductPage() {
 
   const share = async () => {
     const url = window.location.href;
-    const text = `شوف «${p.name}» من طلوبي — ${formatPrice(p.price)}`;
+    const text = `${p.name} من طلوبي — ${formatPrice(p.price)}`;
     if (navigator.share) { try { await navigator.share({ title: p.name, text, url }); } catch { /* أُلغيت المشاركة */ } return; }
-    try { await navigator.clipboard.writeText(url); showToast('نسخنا الرابط، شاركه مع صحابك ✓'); }
+    try { await navigator.clipboard.writeText(url); showToast('تم نسخ رابط المنتج'); }
     catch { window.open(`https://wa.me/?text=${encodeURIComponent(`${text}\n${url}`)}`, '_blank', 'noopener'); }
   };
   const similar = similarProducts(p, products, 8);
@@ -77,11 +77,11 @@ export function ProductPage() {
     const ok = addToCart({ productId: p.id, variantId: v.id, name: p.name, variantName: v.name, price: p.price, image: v.image || images[0], qty: Math.min(qty, max), preorder: p.preorder }, p.preorder ? 99 : v.stock);
     if (!ok) {
       // الزائر: نحفظ اختياره ونحوّله لتسجيل الدخول، ثم يُضاف المنتج لسلته تلقائياً
-      showToast('سجّل دخولك الأول، وطلوبي يحفظلك اختيارك');
+      showToast('سجّل الدخول لإضافة المنتج إلى طلبك');
       nav(`/login?next=${encodeURIComponent(`/product/${p.id}`)}&reason=cart`);
       return;
     }
-    showToast('تمام! حطيناه في طلبك ✓');
+    showToast('تمت إضافة المنتج إلى طلبك');
     setQty(1);
   };
 
@@ -89,12 +89,12 @@ export function ProductPage() {
   const watching = !!myAlert && alerts.has(myAlert);
   const notify = async () => {
     if (!v) return;
-    if (!user) { showToast('سجّل دخولك باش نبلغك أول ما يتوفر'); nav(`/login?next=${encodeURIComponent(`/product/${p.id}`)}`); return; }
+    if (!user) { showToast('سجّل الدخول لتفعيل تنبيه التوفر'); nav(`/login?next=${encodeURIComponent(`/product/${p.id}`)}`); return; }
     try {
-      if (watching) { await removeStockAlert(myAlert); setAlerts((s) => { const n = new Set(s); n.delete(myAlert); return n; }); showToast('تمام، لغينا التنبيه'); }
+      if (watching) { await removeStockAlert(myAlert); setAlerts((s) => { const n = new Set(s); n.delete(myAlert); return n; }); showToast('تم إلغاء تنبيه التوفر'); }
       else {
         await addStockAlert({ uid: user.uid, productId: p.id, variantId: v.id, productName: p.name, variantName: v.name, name: user.name ?? '', phone: user.phone ?? '', createdAt: Date.now() });
-        setAlerts((s) => new Set(s).add(myAlert)); showToast('تمام! بنبلغك أول ما يتوفر ✓');
+        setAlerts((s) => new Set(s).add(myAlert)); showToast('سنُعلمك فور توفّر المنتج');
       }
     } catch (x) { showToast(authErrorMessage(x)); }
   };
@@ -130,8 +130,8 @@ export function ProductPage() {
         <div className="pd-price">
           <strong>{formatPrice(p.price)}</strong>
           {p.preorder ? <span className="pill pill-brand">حجز مسبق{p.preorderEta ? ` · ${p.preorderEta}` : ''}</span>
-            : soldOut ? <span className="pill pill-dark">هذا الخيار خلص مؤقتاً</span>
-              : <span className="pill pill-ok">متوفر{(v?.stock ?? 0) <= 3 ? ` · باقي ${v?.stock} بس` : ''}</span>}
+            : soldOut ? <span className="pill pill-dark">غير متوفر حالياً</span>
+              : <span className="pill pill-ok">متوفر{(v?.stock ?? 0) <= 3 ? ` · بقي ${v?.stock} فقط` : ''}</span>}
         </div>
 
         {p.variants.length > 1 && (
@@ -163,7 +163,7 @@ export function ProductPage() {
 
         <section id="reviews" className="reviews">
           <h2 className="pd-h">آراء المشترين {rating.count > 0 && <span className="muted sm">({rating.count})</span>}</h2>
-          {reviews.length === 0 ? <p className="muted sm">ما فيش تقييمات بعد. أول ما حد يستلمه ويقيّمه، رأيه يبان هنا.</p> : (
+          {reviews.length === 0 ? <p className="muted sm">لا توجد تقييمات بعد. يمكن لمن استلم هذا المنتج تقييمه من صفحة طلبه.</p> : (
             <ul className="review-list">
               {reviews.slice(0, 20).map((r) => (
                 <li key={r.id}>
@@ -194,10 +194,10 @@ export function ProductPage() {
         </div>}
         {soldOut ? (
           <button className={watching ? 'btn btn-outline grow press' : 'btn btn-brand grow press'} aria-pressed={watching} title={watching ? 'اضغط لإلغاء التنبيه' : undefined} onClick={() => void notify()}>
-            <Icon name="bell" size={18} /> {watching ? 'بنبلغك أول ما يتوفر ✓ (إلغاء)' : 'نبّهني لما يتوفر'}
+            <Icon name="bell" size={18} /> {watching ? 'تنبيه التوفر مفعّل (إلغاء)' : 'نبّهني لما يتوفر'}
           </button>
         ) : <button className="btn btn-brand grow press" onClick={add} disabled={max <= 0}>
-          {max <= 0 ? 'كل الكمية المتوفرة صارت في طلبك' : `${p.preorder ? 'احجزه توا' : 'أضف لطلبي'} · ${formatPrice(p.price * qty)}`}
+          {max <= 0 ? 'الكمية المتوفرة كلها في طلبك' : `${p.preorder ? 'احجز الآن' : 'أضف إلى الطلب'} · ${formatPrice(p.price * qty)}`}
         </button>}
       </div>
     </div>

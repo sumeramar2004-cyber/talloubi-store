@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Icon } from '../components/Icon';
 import { Talloubi } from '../components/Talloubi';
 
-const LINES = ['أهلاً بيك! 👋', 'الباب مفتوح، تفضّل', 'يلا نرتبو يومك؟'];
+const LINES = ['أهلاً بك', 'يسعدنا وجودك', 'كل ما تحتاجه في مكان واحد'];
 
 export function Welcome() {
   const nav = useNavigate();
@@ -25,12 +25,12 @@ export function Welcome() {
       <img src="./brand/logo.webp" alt="طلوبي TALLOUBI" className="welcome-logo" />
       <div className="welcome-door">
         <span className="bubble" aria-live="polite" key={i}>{LINES[i]}</span>
-        <Talloubi mood="wave" size="lg" alt="طلوبي يلوّح لك مرحّباً" className="welcome-tl" />
+        <Talloubi mood="wave" size="lg" alt="شخصية طلوبي ترحّب بك" className="welcome-tl" />
       </div>
-      <h1>أهلاً بيك في طلوبي</h1>
-      <p>كل اللي تحتاجه للدراسة والتنظيم والتقنية، في مكان واحد ومرتب.</p>
+      <h1>مرحباً بك في طلوبي</h1>
+      <p>مستلزمات الدراسة والتنظيم والإكسسوارات التقنية، مختارة بعناية في مكان واحد.</p>
       <button className="btn btn-white btn-block press" onClick={enter}>
-        يلا، ادخل المتجر <Icon name="arrow" />
+        الدخول إلى المتجر <Icon name="arrow" />
       </button>
     </div>
   );

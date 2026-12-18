@@ -23,10 +23,10 @@ export function Invoice() {
   const isStaff = can(user, 'orders') || can(user, 'payments');
   const back = isStaff ? '/admin' : `/orders/${id}`;
   if (o === undefined) return <div className="invoice-page"><div className="skel tall" /></div>;
-  if (!o) return <div className="invoice-page"><EmptyState mood="search" title="ما لقيناش الطلب هذا" text={err ?? 'تأكد من الرابط، أو ارجع لطلباتك.'} action={<Link to={back} className="btn btn-outline btn-sm">رجوع</Link>} /></div>;
+  if (!o) return <div className="invoice-page"><EmptyState mood="search" title="الطلب غير موجود" text={err ?? 'تأكد من صحة الرابط أو عد إلى طلباتك.'} action={<Link to={back} className="btn btn-outline btn-sm">رجوع</Link>} /></div>;
 
   if (!invoiceAvailable(o, isStaff)) return (
-    <div className="invoice-page"><EmptyState mood="wait" title="الفاتورة تبان بعد الاستلام" text="أول ما يوصلك طلبك تقدر تطبع فاتورتك أو تحفظها PDF. طلوبي يجهّزها من توا." action={<Link to={back} className="btn btn-outline btn-sm">رجوع للطلب</Link>} /></div>
+    <div className="invoice-page"><EmptyState mood="wait" title="تتوفر الفاتورة بعد الاستلام" text="يمكنك طباعة الفاتورة أو حفظها بصيغة PDF بعد استلام طلبك." action={<Link to={back} className="btn btn-outline btn-sm">رجوع للطلب</Link>} /></div>
   );
   const ps = paymentStatusOf(o);
   return (
@@ -74,11 +74,11 @@ export function Invoice() {
         <div className="inv-totals">
           <div><span>المنتجات</span><span>{formatPrice(o.subtotal)}</span></div>
           {!!o.discount && <div><span>الخصم{o.couponCode ? ` (${o.couponCode})` : ''}</span><span>− {formatPrice(o.discount)}</span></div>}
-          <div><span>التوصيل</span><span>{o.deliveryFee == null ? 'يُحدَّد' : formatPrice(o.deliveryFee)}</span></div>
+          <div><span>التوصيل</span><span>{o.deliveryFee == null ? 'لم تُحدَّد بعد' : formatPrice(o.deliveryFee)}</span></div>
           <div className="total"><span>الإجمالي</span><strong>{o.total != null ? formatPrice(o.total) : `${formatPrice(o.subtotal - (o.discount ?? 0))} + التوصيل`}</strong></div>
           {o.payment === 'cod' && ps !== 'paid' && o.total != null && <div className="cod"><span>المطلوب تحصيله عند الاستلام</span><strong>{formatPrice(o.total)}</strong></div>}
         </div>
-        <footer className="inv-foot">شكراً إنك اخترت طلوبي 🤍 · نرتب تفاصيلك، لتتفرغ لطموحك.</footer>
+        <footer className="inv-foot">شكراً لتسوّقك من طلوبي · نرتب تفاصيلك، لتتفرغ لطموحك.</footer>
       </article>
     </div>
   );

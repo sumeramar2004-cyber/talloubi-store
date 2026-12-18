@@ -10,7 +10,7 @@ export function Favorites() {
   return (
     <div className="page fade">
       {list.length ? <div className="grid2">{list.map((p) => <ProductCard key={p.id} p={p} />)}</div>
-        : <EmptyState mood="love" title="المفضّلة فاضية" text="أي منتج يعجبك اضغط على ♥، وطلوبي يحفظهولك هنا." action={<Link to="/shop" className="btn btn-brand">يلا نكتشف المنتجات</Link>} />}
+        : <EmptyState mood="love" title="قائمة المفضّلة فارغة" text="اضغط على ♥ في أي منتج لحفظه هنا والرجوع إليه لاحقاً." action={<Link to="/shop" className="btn btn-brand">تصفّح المنتجات</Link>} />}
     </div>
   );
 }

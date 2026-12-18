@@ -96,9 +96,9 @@ export async function myReviews(uid: string): Promise<Review[]> {
 }
 
 export async function saveReview(o: Order, lineIndex: number, rating: number, text: string, user: UserProfile): Promise<Review> {
-  if (o.status !== 'delivered') throw new Error('التقييم يتفتح أول ما تستلم طلبك');
+  if (o.status !== 'delivered') throw new Error('يتاح التقييم بعد استلام الطلب');
   const line = o.lines[lineIndex];
-  if (!line) throw new Error('المنتج هذا مش في الطلب');
+  if (!line) throw new Error('هذا المنتج غير موجود في الطلب');
   const r = Math.max(1, Math.min(5, Math.round(rating)));
   const id = reviewId(o.id, lineIndex);
   const data: Omit<Review, 'id'> = {

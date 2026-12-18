@@ -16,13 +16,13 @@ export function Categories() {
   const { categories, products } = useStore();
   return (
     <div className="page fade">
-      <p className="muted pad">اختار القسم اللي تحتاجه، والباقي على طلوبي.</p>
+      <p className="muted pad">اختر القسم لعرض منتجاته.</p>
       <div className="cat-list">
         {categories.map((c) => {
           const n = products.filter((p) => p.categoryId === c.id).length;
           return (
             <Link key={c.id} to={`/shop?cat=${c.id}`} className={`cat-row tone-${c.tone} press`}>
-              <span><strong>{c.name}</strong><small>{n ? `${n} منتج` : 'جاي قريب'}</small></span>
+              <span><strong>{c.name}</strong><small>{n ? `${n} منتج` : 'قريباً'}</small></span>
               {c.image ? <img src={c.image} alt="" /> : <img src="./brand/mascot.webp" alt="" className="cat-row-m" />}
             </Link>
           );

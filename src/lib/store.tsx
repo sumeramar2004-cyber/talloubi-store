@@ -150,7 +150,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (legacy.length) { for (const l of legacy) lines = addLine(lines, l, l.qty); localStorage.removeItem(LEGACY_CART_KEY); }
     try {
       const pending = JSON.parse(sessionStorage.getItem(PENDING_KEY) ?? 'null') as { line: CartLine; max: number } | null;
-      if (pending?.line) { lines = addLine(lines, pending.line, pending.max); showToast('أهلاً بيك! حطينا المنتج اللي اخترته في طلبك ✓'); }
+      if (pending?.line) { lines = addLine(lines, pending.line, pending.max); showToast('أهلاً بك، تمت إضافة المنتج الذي اخترته إلى طلبك'); }
     } catch { /* تجاهل */ }
     sessionStorage.removeItem(PENDING_KEY);
     setCart(lines);
@@ -165,7 +165,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const [c, p, ci] = await Promise.all([listCategories(), listProducts(), listCities()]);
       setCategories(c); setProducts(p); setCities(ci); setCatalogError(null);
     } catch {
-      setCatalogError('يبدو إن الإنترنت ضعيف شوية. تأكد من الاتصال وجرّب مرة ثانية.');
+      setCatalogError('تعذّر تحميل المنتجات. تحقق من اتصالك بالإنترنت ثم أعد المحاولة.');
     } finally { setCatalogReady(true); }
   }, []);
   const reloadSettings = useCallback(async () => {
@@ -186,7 +186,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (!user) return false;
     setFavorites((f) => {
       const next = f.includes(id) ? f.filter((x) => x !== id) : [...f, id];
-      void saveFavorites(user.uid, next).catch(() => showToast('ما قدرناش نحفظ المفضّلة، جرّب بعد شوية'));
+      void saveFavorites(user.uid, next).catch(() => showToast('تعذّر حفظ المفضّلة. يُرجى المحاولة لاحقاً.'));
       return next;
     });
     return true;

@@ -40,7 +40,7 @@ export function Footer() {
           <img src="./brand/mascot.webp" alt="" className="sf-mascot" />
         </div>
         <p className="sf-slogan">طلوبي.. نرتب تفاصيلك، لتتفرغ لطموحك.</p>
-        <p className="sf-text">{settings.about || 'متجر شبابي لمستلزمات الدراسة والتنظيم والإكسسوارات التقنية.'}</p>
+        <p className="sf-text">{settings.about || 'متجر متخصص في مستلزمات الدراسة والتنظيم والإكسسوارات التقنية.'}</p>
         {social.length > 0 && (
           <div className="sf-social" aria-label="تواصل معنا">
             {social.map((s) => <a key={s.label} href={s.href} target="_blank" rel="noreferrer" aria-label={s.label} title={s.label}><Icon name={s.icon} size={20} /></a>)}
@@ -57,7 +57,7 @@ export function Footer() {
         {pays.length > 0 && (<div><h3>طرق الدفع</h3><p>{pays.map((m) => PAYMENT_LABEL[m]).join(' · ')}</p></div>)}
         <div>
           <h3>التوصيل</h3>
-          <p>{settings.deliveryNote || (nCities ? `نوصّلو لـ${citiesCount(nCities)} بأسعار واضحة تبانلك قبل ما تأكد، والمدن الثانية نتفاهمو عليها بالتليفون.` : 'سعر التوصيل حسب مدينتك، ويبانلك قبل ما تأكد الطلب.')}</p>
+          <p>{settings.deliveryNote || (nCities ? `نوصّل إلى ${citiesCount(nCities)}، ويظهر سعر التوصيل قبل تأكيد الطلب. للمدن الأخرى يُحدَّد السعر بالتواصل معنا.` : 'يُحسب سعر التوصيل حسب المدينة ويظهر قبل تأكيد الطلب.')}</p>
         </div>
       </div>
 

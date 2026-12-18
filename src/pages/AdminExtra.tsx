@@ -85,10 +85,10 @@ export function CouponsAdmin() {
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     const code = normalizeCode(f.code);
-    if (!code) return showToast('اكتب الكود بأحرف إنجليزية أو أرقام');
-    if (!editing && list?.some((c) => c.code === code)) return showToast('هذا الكود موجود');
-    if (!(f.value > 0) || (f.type === 'percent' && f.value > 100)) return showToast(f.type === 'percent' ? 'النسبة بين 1 و 100' : 'اكتب مبلغ الخصم');
-    if (f.startAt != null && f.endAt != null && f.endAt < f.startAt) return showToast('تاريخ النهاية قبل البداية');
+    if (!code) return showToast('أدخل الرمز بأحرف إنجليزية أو أرقام');
+    if (!editing && list?.some((c) => c.code === code)) return showToast('هذا الرمز مستخدم مسبقاً');
+    if (!(f.value > 0) || (f.type === 'percent' && f.value > 100)) return showToast(f.type === 'percent' ? 'يجب أن تكون النسبة بين 1 و100' : 'أدخل مبلغ الخصم');
+    if (f.startAt != null && f.endAt != null && f.endAt < f.startAt) return showToast('يجب أن يكون تاريخ النهاية بعد تاريخ البداية');
     setBusy(true);
     try {
       await saveCoupon({ ...f, code, maxUses: Math.max(0, Math.floor(f.maxUses)), minSubtotal: Math.max(0, f.minSubtotal) });

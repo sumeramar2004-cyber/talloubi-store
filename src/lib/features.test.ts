@@ -30,11 +30,11 @@ describe('أكواد الخصم', () => {
   });
   it('يرفض الكود غير المفعّل أو المنتهي أو المستنفد أو تحت الحد الأدنى', () => {
     expect(couponDiscount(null, 50, NOW).error).toBeTruthy();
-    expect(couponDiscount(coupon({ active: false }), 50, NOW).error).toMatch('موقوف');
-    expect(couponDiscount(coupon({ startAt: NOW + 1000 }), 50, NOW).error).toMatch('ما بداش');
-    expect(couponDiscount(coupon({ endAt: NOW - 1000 }), 50, NOW).error).toMatch('خلصت مدته');
+    expect(couponDiscount(coupon({ active: false }), 50, NOW).error).toMatch('غير مفعّل');
+    expect(couponDiscount(coupon({ startAt: NOW + 1000 }), 50, NOW).error).toMatch('لم يبدأ');
+    expect(couponDiscount(coupon({ endAt: NOW - 1000 }), 50, NOW).error).toMatch('انتهت صلاحية');
     expect(couponDiscount(coupon({ maxUses: 3, uses: 3 }), 50, NOW).error).toMatch('استخدامات');
-    expect(couponDiscount(coupon({ minSubtotal: 100 }), 50, NOW).error).toMatch('وفوق');
+    expect(couponDiscount(coupon({ minSubtotal: 100 }), 50, NOW).error).toMatch('فأكثر');
     expect(couponDiscount(coupon({ maxUses: 3, uses: 2 }), 50, NOW).error).toBeUndefined();
   });
   it('الإجمالي يطرح الخصم ويبقى null بدون سعر توصيل', () => {
@@ -220,6 +220,6 @@ describe('صوت طلوبي في مراحل الطلب', () => {
     expect(stageVoice(order({ status: 'shipping', payment: 'bank', paymentStatus: 'paid' })).text).not.toContain('المبلغ');
   });
   it('مدينة بلا سعر توصيل: نذكر تحديد السعر', () => {
-    expect(stageVoice(order({ deliveryFee: null })).text).toContain('سعر التوصيل');
+    expect(stageVoice(order({ deliveryFee: null })).text).toContain('رسوم التوصيل');
   });
 });

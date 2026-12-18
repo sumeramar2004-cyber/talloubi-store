@@ -94,7 +94,7 @@ function BroadcastsAdmin() {
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!f) return;
-    if (!f.title.trim()) return showToast('اكتب عنوان الإشعار');
+    if (!f.title.trim()) return showToast('أدخل عنوان الإشعار');
     if (f.link && (!isSafeLink(f.link) || f.link.startsWith('https://'))) return showToast('الرابط يجب أن يكون صفحة داخل المتجر مثل /shop');
     if (!f.id && (await ask({ title: 'إرسال إشعار لكل العملاء', confirmText: f.at > Date.now() + 60000 ? 'جدولة الإشعار' : 'إرسال',
       impact: [`«${f.title.trim()}»`, f.at > Date.now() + 60000 ? `يظهر للعملاء في ${dt(f.at)}` : 'يظهر فوراً في قسم الإشعارات لكل العملاء', 'يمكن إيقافه لاحقاً'] })) === false) return;

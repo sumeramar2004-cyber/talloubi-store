@@ -270,7 +270,7 @@ function AdminOrder({ o, onPatch }: { o: Order; onPatch: (p: Partial<Order>) => 
           </Field>
           <button className="btn btn-outline btn-sm" disabled={busy} onClick={() => {
             const n = fee.trim() === '' ? null : Number(fee);
-            if (n !== null && !isValidFee(n)) return showToast('اكتب سعراً صحيحاً');
+            if (n !== null && !isValidFee(n)) return showToast('أدخل سعراً صحيحاً');
             void run(async () => onPatch(await setOrderFee(o, n, actor)), 'تم حفظ سعر التوصيل');
           }}>حفظ السعر</button>
         </div>
@@ -486,7 +486,7 @@ function ProductForm({ p, categories, onDone }: { p: Product; categories: Catego
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!f.name.trim() || f.price <= 0 || !f.categoryId) return showToast('أكمل الاسم والسعر والتصنيف');
+    if (!f.name.trim() || f.price <= 0 || !f.categoryId) return showToast('يُرجى إدخال الاسم والسعر والتصنيف');
     setBusy(true);
     try {
       const specs = (f.specs ?? []).map((x) => ({ k: x.k.trim(), v: x.v.trim() })).filter((x) => x.k && x.v);
@@ -573,7 +573,7 @@ function Categories() {
   const { categories, showToast, reloadCatalog } = useStore();
   const [f, setF] = useState<Category>({ id: '', name: '', note: '', image: '', order: categories.length + 1, tone: 'cream' });
   const save = async (c: Category) => {
-    if (!c.name.trim()) return showToast('اكتب اسم التصنيف');
+    if (!c.name.trim()) return showToast('أدخل اسم التصنيف');
     try { await saveCategory({ ...c, id: c.id || slug(c.name) }); showToast('تم الحفظ'); await reloadCatalog(); setF({ id: '', name: '', note: '', image: '', order: categories.length + 2, tone: 'cream' }); }
     catch (x) { showToast(authErrorMessage(x)); }
   };

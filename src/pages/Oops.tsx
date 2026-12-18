@@ -2,13 +2,13 @@ import { Component, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { EmptyState } from '../components/ProductCard';
 
-/** رابط غير موجود: طلوبي يدوّر معاك ويرجّعك للمتجر */
+/** رابط غير موجود: رسالة واضحة مع رابط للعودة إلى المتجر */
 export function NotFound() {
   return (
     <div className="page fade err-page">
-      <EmptyState mood="search" say="وين مشينا؟" title="الصفحة هذي مش موجودة"
-        text="يمكن الرابط فيه غلطة أو الصفحة تبدّلت. يلا نرجعوك للمتجر."
-        action={<Link to="/home" className="btn btn-brand">ارجع للرئيسية</Link>} />
+      <EmptyState mood="search" title="الصفحة غير موجودة"
+        text="قد يكون الرابط غير صحيح أو أن الصفحة نُقلت."
+        action={<Link to="/home" className="btn btn-brand">العودة إلى الرئيسية</Link>} />
     </div>
   );
 }
@@ -22,8 +22,8 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { failed: 
     if (!this.state.failed) return this.props.children;
     return (
       <div className="page err-page">
-        <EmptyState mood="fix" say="لحظة، نصلّحها…" title="صار خلل بسيط"
-          text="طلوبي يصلّح فيه توا. حدّث الصفحة وإن شاء الله ترجع تمام، وبياناتك وطلباتك محفوظة."
+        <EmptyState mood="fix" title="حدث خطأ غير متوقع"
+          text="يُرجى تحديث الصفحة. بياناتك وطلباتك محفوظة ولم تتأثر."
           action={<button className="btn btn-brand" onClick={() => { this.setState({ failed: false }); location.reload(); }}>حدّث الصفحة</button>} />
       </div>
     );

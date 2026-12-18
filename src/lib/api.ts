@@ -21,7 +21,7 @@ export interface Actor { uid: string; name: string }
 
 export class StockError extends Error {
   constructor(public line: CartLine, public available: number) {
-    super(`من «${line.name} - ${line.variantName}» باقي ${available} بس. نقّص الكمية وكمّل طلبك.`);
+    super(`الكمية المتاحة من «${line.name} - ${line.variantName}» هي ${available} فقط. يُرجى تقليل الكمية ثم المتابعة.`);
   }
 }
 
@@ -82,8 +82,8 @@ export async function logAudit(actor: Actor, x: AuditInput): Promise<void> {
 
 const orderLink = (id: string) => `/orders/${id}`;
 const STATUS_NOTIF: Partial<Record<OrderStatus, string>> = {
-  confirmed: 'تأكد طلبك! ✓', preparing: 'طلوبي يجهّز في طلبك 📦', ready: 'طلبك جاهز ومغلّف',
-  shipping: 'طلبك في الطريق لعندك 🚚', delivered: 'وصلك الطلب، بالهنا 🤍',
+  confirmed: 'تم تأكيد طلبك', preparing: 'طلبك قيد التجهيز', ready: 'طلبك جاهز للشحن',
+  shipping: 'طلبك في الطريق', delivered: 'تم تسليم طلبك',
 };
 
 /* ------------------------------------------------------------------ */
@@ -255,8 +255,8 @@ export function newOrderId(): string {
 
 export async function placeOrder(input: PlaceOrderInput): Promise<Order> {
   const { lines, delivery, uid, cityId, deliveryFee, payment } = input;
-  if (!lines.length) throw new Error('طلبك فاضي، حط فيه منتج الأول');
-  if (!uid) throw new Error('سجّل دخولك الأول باش تكمّل الطلب');
+  if (!lines.length) throw new Error('لا توجد منتجات في طلبك. أضف منتجاً أولاً.');
+  if (!uid) throw new Error('يُرجى تسجيل الدخول لإتمام الطلب');
   const transferRef = payment === 'bank' ? input.transferRef.trim().slice(0, 64) : '';
   const subtotal = cartSubtotal(lines);
   const fee = cityId ? deliveryFee : null;
@@ -266,7 +266,7 @@ export async function placeOrder(input: PlaceOrderInput): Promise<Order> {
     if (!couponCode) return;
     const r = couponDiscount(c, subtotal);
     if (r.error) throw new CheckoutChanged(r.error);
-    if (r.discount !== discount) throw new CheckoutChanged('قيمة الخصم تبدّلت، شوف الإجمالي الجديد وأكّد');
+    if (r.discount !== discount) throw new CheckoutChanged('تغيّرت قيمة الخصم. يُرجى مراجعة الإجمالي الجديد ثم التأكيد.');
   };
   const now = Date.now();
   const phone2 = (input.phone2 ?? '').replace(/[\s-]/g, '').slice(0, 20);
@@ -282,8 +282,8 @@ export async function placeOrder(input: PlaceOrderInput): Promise<Order> {
     ...(phone2 ? { phone2 } : {}),
   };
   const welcome: NotifInput = {
-    uid, type: 'order', link: '', title: `وصلنا طلبك ${base.number} 🎉`,
-    body: payment === 'bank' ? 'باقي خطوة: أرفق صورة إيصال التحويل، وطلوبي يأكد طلبك.' : 'فريقنا بيتواصل معاك قريب باش يأكد الطلب.',
+    uid, type: 'order', link: '', title: `تم استلام طلبك ${base.number}`,
+    body: payment === 'bank' ? 'الخطوة التالية: أرفق صورة إيصال التحويل لنؤكد طلبك.' : 'سيتواصل معك فريقنا لتأكيد الطلب.',
   };
 
   if (!db) {
@@ -295,13 +295,13 @@ export async function placeOrder(input: PlaceOrderInput): Promise<Order> {
     if (pc) pc.uses += 1;
     if (cityId) {
       const c = d.cities.find((x) => x.id === cityId);
-      if (!c || !c.active) throw new CheckoutChanged('التوصيل لهذي المدينة وقف مؤقتاً، اختار مدينة ثانية');
-      if (c.fee !== fee) throw new CheckoutChanged(`سعر التوصيل تبدّل وصار ${c.fee} د.ل. شوف الإجمالي الجديد وأكّد`);
+      if (!c || !c.active) throw new CheckoutChanged('التوصيل إلى هذه المدينة متوقف مؤقتاً. يُرجى اختيار مدينة أخرى.');
+      if (c.fee !== fee) throw new CheckoutChanged(`تغيّرت رسوم التوصيل إلى ${c.fee} د.ل. يُرجى مراجعة الإجمالي الجديد ثم التأكيد.`);
     }
     for (const l of lines) {
       const p = d.products.find((x) => x.id === l.productId);
-      if (!p || !p.active) throw new CheckoutChanged(`«${l.name}» خلص من عندنا، احذفه من طلبك وكمّل`);
-      if (p.price !== l.price) throw new CheckoutChanged(`سعر «${l.name}» تبدّل، حدّثناه في طلبك. شوفه وأكّد`);
+      if (!p || !p.active) throw new CheckoutChanged(`«${l.name}» لم يعد متاحاً. يُرجى حذفه من طلبك ثم المتابعة.`);
+      if (p.price !== l.price) throw new CheckoutChanged(`تغيّر سعر «${l.name}» وتم تحديثه في طلبك. يُرجى المراجعة ثم التأكيد.`);
       if (l.preorder) continue;
       const v = p.variants.find((x) => x.id === l.variantId);
       if (!v || v.stock < l.qty) throw new StockError(l, v?.stock ?? 0);
@@ -326,9 +326,9 @@ export async function placeOrder(input: PlaceOrderInput): Promise<Order> {
     if (cityId) {
       const c = await tx.get(doc(db!, 'cities', cityId));
       const cd = c.data() as Omit<City, 'id'> | undefined;
-      if (!cd || !cd.active) throw new CheckoutChanged('التوصيل لهذي المدينة وقف مؤقتاً، اختار مدينة ثانية');
-      if (cd.fee !== fee) throw new CheckoutChanged(`سعر التوصيل تبدّل وصار ${cd.fee} د.ل. شوف الإجمالي الجديد وأكّد`);
-      if (cd.name !== delivery.city) throw new CheckoutChanged('بيانات المدينة تبدّلت، اختارها من جديد');
+      if (!cd || !cd.active) throw new CheckoutChanged('التوصيل إلى هذه المدينة متوقف مؤقتاً. يُرجى اختيار مدينة أخرى.');
+      if (cd.fee !== fee) throw new CheckoutChanged(`تغيّرت رسوم التوصيل إلى ${cd.fee} د.ل. يُرجى مراجعة الإجمالي الجديد ثم التأكيد.`);
+      if (cd.name !== delivery.city) throw new CheckoutChanged('تغيّرت بيانات المدينة. يُرجى اختيارها مجدداً.');
     }
     const couponRef = couponCode ? doc(db!, 'coupons', couponCode) : null;
     const csnap = couponRef ? await tx.get(couponRef) : null;
@@ -337,8 +337,8 @@ export async function placeOrder(input: PlaceOrderInput): Promise<Order> {
     const psnaps = await Promise.all(pids.map((id) => tx.get(doc(db!, 'products', id))));
     for (const l of lines) {
       const pd = psnaps[pids.indexOf(l.productId)].data() as Product | undefined;
-      if (!pd || !pd.active) throw new CheckoutChanged(`«${l.name}» خلص من عندنا، احذفه من طلبك وكمّل`);
-      if (pd.price !== l.price) throw new CheckoutChanged(`سعر «${l.name}» تبدّل، حدّثناه في طلبك. شوفه وأكّد`);
+      if (!pd || !pd.active) throw new CheckoutChanged(`«${l.name}» لم يعد متاحاً. يُرجى حذفه من طلبك ثم المتابعة.`);
+      if (pd.price !== l.price) throw new CheckoutChanged(`تغيّر سعر «${l.name}» وتم تحديثه في طلبك. يُرجى المراجعة ثم التأكيد.`);
     }
     const stockLines = lines.filter((l) => !l.preorder);
     const refs = stockLines.map((l) => doc(db!, 'stock', stockId(l.productId, l.variantId)));
@@ -362,7 +362,7 @@ export async function placeOrder(input: PlaceOrderInput): Promise<Order> {
  */
 export async function submitPayment(order: Order, transferRef: string, proof: string | null, actor: Actor): Promise<Partial<Order>> {
   const ref = transferRef.trim().slice(0, 64);
-  if (!proof && !order.hasProof) throw new Error('نحتاجو صورة الإيصال باش نراجع التحويل');
+  if (!proof && !order.hasProof) throw new Error('يُرجى إرفاق صورة الإيصال لمراجعة التحويل');
   const ev = makeEvent('proof', ref ? `أرفق العميل إثبات التحويل (رقم الحوالة ${ref})` : 'أرفق العميل إثبات التحويل', actor);
   const patch: Partial<Order> = { transferRef: ref, hasProof: true, paymentStatus: 'pending_review' };
   if (!db) {
@@ -394,8 +394,8 @@ export async function reviewPayment(o: Order, paymentStatus: PaymentStatus, paym
   if (paid && o.status === 'new') patch.status = 'confirmed';
   const notify: NotifInput | null = o.uid && (paid || paymentStatus === 'rejected') ? {
     uid: o.uid, type: 'payment', link: orderLink(o.id),
-    title: paid ? `وصلنا المبلغ لطلبك ${o.number} ✓` : `إيصال طلبك ${o.number} يحتاج تعديل`,
-    body: paid ? 'تمام، الدفع تأكد وطلوبي يبدأ يجهّز طلبك.' : note ? `${note}. أرسل الإيصال الصحيح من صفحة الطلب.` : 'شوف بيانات الحوالة وأرسل الإيصال مرة ثانية من صفحة الطلب.',
+    title: paid ? `تم تأكيد الدفع لطلبك ${o.number}` : `يلزم إعادة إرسال إيصال طلبك ${o.number}`,
+    body: paid ? 'تم التحقق من وصول المبلغ، وسيبدأ تجهيز طلبك.' : note ? `${note}. يُرجى إرسال الإيصال الصحيح من صفحة الطلب.` : 'يُرجى مراجعة بيانات الحوالة وإعادة إرسال الإيصال من صفحة الطلب.',
   } : null;
   const audit: AuditInput = { action: paid ? 'تأكيد دفع' : paymentStatus === 'rejected' ? 'رفض إثبات تحويل' : 'تعديل حالة الدفع', target: `طلب ${o.number}`, details: note };
   if (!db) {
@@ -416,8 +416,8 @@ export async function setOrderFee(o: Order, fee: number | null, actor: Actor): P
   const ev = makeEvent('fee', fee === null ? 'أُزيل سعر التوصيل' : `حُدِّد سعر التوصيل: ${formatPrice(fee)}`, actor);
   const patch: Partial<Order> = { deliveryFee: fee, total: orderTotal(o.subtotal, fee, o.discount ?? 0) };
   const notify: NotifInput | null = o.uid && fee !== null ? {
-    uid: o.uid, type: 'order', link: orderLink(o.id), title: `حددنا سعر التوصيل لطلبك ${o.number}`,
-    body: `التوصيل ${formatPrice(fee)}، والإجمالي ${formatPrice(patch.total ?? 0)}.`,
+    uid: o.uid, type: 'order', link: orderLink(o.id), title: `تم تحديد رسوم التوصيل لطلبك ${o.number}`,
+    body: `رسوم التوصيل ${formatPrice(fee)}، والإجمالي ${formatPrice(patch.total ?? 0)}.`,
   } : null;
   if (!db) {
     const d = pdb(); const x = d.orders.find((y) => y.id === o.id);
@@ -452,7 +452,7 @@ export async function setOrderStatus(o: Order, status: OrderStatus, actor: Actor
   const ev = makeEvent('status', `${STATUS_LABEL[o.status]} ← ${STATUS_LABEL[status]}`, actor);
   const patch: Partial<Order> = { status };
   const title = STATUS_NOTIF[status];
-  const notify: NotifInput | null = o.uid && title ? { uid: o.uid, type: 'order', link: orderLink(o.id), title: `${title} — ${o.number}`, body: `حالة طلبك توا: ${STATUS_LABEL[status]}. افتحه وشوف التفاصيل.` } : null;
+  const notify: NotifInput | null = o.uid && title ? { uid: o.uid, type: 'order', link: orderLink(o.id), title: `${title} — ${o.number}`, body: `الحالة الحالية لطلبك: ${STATUS_LABEL[status]}. افتح الطلب لعرض التفاصيل.` } : null;
   const audit: AuditInput = { action: 'تغيير حالة طلب', target: `طلب ${o.number}`, details: `${STATUS_LABEL[o.status]} ← ${STATUS_LABEL[status]}` };
   if (!db) {
     const d = pdb(); const x = d.orders.find((y) => y.id === o.id);
@@ -495,7 +495,7 @@ export async function cancelAndRestock(o: Order, reason: string, actor: Actor): 
   const patch: Partial<Order> = already
     ? { restocked: true }
     : { status: 'cancelled', restocked: true, cancelledBy: 'admin', cancelReason: why };
-  const notify: NotifInput | null = !already && o.uid ? { uid: o.uid, type: 'order', link: orderLink(o.id), title: `تلغى طلبك ${o.number}`, body: `${why}. لو عندك أي سؤال كلّمنا على واتساب.` } : null;
+  const notify: NotifInput | null = !already && o.uid ? { uid: o.uid, type: 'order', link: orderLink(o.id), title: `تم إلغاء طلبك ${o.number}`, body: `${why}. لأي استفسار، تواصل معنا عبر واتساب.` } : null;
   const audit: AuditInput = already
     ? { action: 'إعادة مخزون طلب ملغي', target: `طلب ${o.number}`, details: '' }
     : { action: 'إلغاء طلب', target: `طلب ${o.number}`, details: why };
@@ -741,10 +741,10 @@ export async function saveAddresses(u: UserProfile, addresses: Address[], defaul
 
 /** تغيير كلمة المرور (يتطلب كلمة المرور الحالية) */
 export async function changePassword(current: string, next: string): Promise<void> {
-  if (next.length < 6) throw new Error('كلمة المرور الجديدة قصيرة، لازم 6 حروف على الأقل');
+  if (next.length < 6) throw new Error('كلمة المرور الجديدة قصيرة، يجب ألا تقل عن 6 أحرف');
   if (!auth) return;
   const u = auth.currentUser;
-  if (!u?.email) throw new Error('سجّل دخولك الأول');
+  if (!u?.email) throw new Error('يُرجى تسجيل الدخول أولاً');
   await reauthenticateWithCredential(u, EmailAuthProvider.credential(u.email, current));
   await updatePassword(u, next);
 }
@@ -752,7 +752,7 @@ export async function changePassword(current: string, next: string): Promise<voi
 export async function signIn(email: string, password: string): Promise<void> {
   if (!auth) {
     const d = pdb(); const u = d.users.find((x) => x.email === email.trim().toLowerCase());
-    if (!u) throw new Error('ما فيش حساب بالبريد هذا. تأكد منه أو افتح حساب جديد.');
+    if (!u) throw new Error('لا يوجد حساب بهذا البريد الإلكتروني. تحقق منه أو أنشئ حساباً جديداً.');
     d.me = u.uid; psave(d); pnotify(); return;
   }
   await signInWithEmailAndPassword(auth, email.trim(), password);
@@ -764,7 +764,7 @@ export async function signUp(f: SignUpInput): Promise<void> {
   const profile = { name: f.name.trim(), phone: f.phone.replace(/[\s-]/g, ''), city: f.city.trim(), cityId: f.cityId };
   if (!auth || !db) {
     const d = pdb(); const e = f.email.trim().toLowerCase();
-    if (d.users.some((x) => x.email === e)) throw new Error('البريد هذا عنده حساب من قبل. جرّب تسجّل دخول.');
+    if (d.users.some((x) => x.email === e)) throw new Error('هذا البريد الإلكتروني مسجّل مسبقاً. يُرجى تسجيل الدخول.');
     // في وضع المعاينة فقط: أول حساب يُنشأ يكون «المالك» لتجربة لوحة الإدارة
     const role: Role = d.users.length === 0 ? 'owner' : 'customer';
     const u: UserProfile = { uid: `u${Date.now()}`, email: e, ...profile, role, hasProfile: true, createdAt: Date.now() };
@@ -808,15 +808,15 @@ export async function setTeam(target: UserProfile, role: Role, perms: Perm[] | n
 
 export function authErrorMessage(e: unknown): string {
   const code = (e as { code?: string })?.code ?? '';
-  if (code.includes('network-request-failed') || code.includes('unavailable')) return 'الإنترنت ضعيف شوية. تأكد من الاتصال وجرّب مرة ثانية';
-  if (code.includes('requires-recent-login')) return 'لأمانك: سجّل خروج ودخول من جديد، وبعدها جرّب مرة ثانية';
-  if (code.includes('invalid-credential') || code.includes('wrong-password') || code.includes('user-not-found')) return 'البريد أو كلمة المرور فيهم غلطة، شوفهم مرة ثانية';
-  if (code.includes('email-already-in-use')) return 'البريد هذا عنده حساب من قبل. جرّب تسجّل دخول.';
-  if (code.includes('weak-password')) return 'كلمة المرور قصيرة، لازم 6 حروف على الأقل';
-  if (code.includes('invalid-email')) return 'البريد الإلكتروني مكتوب غلط، شوفه مرة ثانية';
-  if (code.includes('too-many-requests')) return 'محاولات هلبا ورا بعض. ارتاح دقيقة وجرّب من جديد';
-  if (code.includes('permission-denied')) return 'ما عندكش صلاحية للخطوة هذي';
-  return (e as Error)?.message || 'صار خلل بسيط، طلوبي يصلّح فيه. جرّب مرة ثانية';
+  if (code.includes('network-request-failed') || code.includes('unavailable')) return 'تعذّر الاتصال بالإنترنت. تحقق من الاتصال ثم أعد المحاولة.';
+  if (code.includes('requires-recent-login')) return 'لحماية حسابك، يُرجى تسجيل الخروج ثم الدخول مجدداً وإعادة المحاولة.';
+  if (code.includes('invalid-credential') || code.includes('wrong-password') || code.includes('user-not-found')) return 'البريد الإلكتروني أو كلمة المرور غير صحيحة. تحقق منهما ثم أعد المحاولة.';
+  if (code.includes('email-already-in-use')) return 'هذا البريد الإلكتروني مسجّل مسبقاً. يُرجى تسجيل الدخول.';
+  if (code.includes('weak-password')) return 'كلمة المرور قصيرة، يجب ألا تقل عن 6 أحرف';
+  if (code.includes('invalid-email')) return 'صيغة البريد الإلكتروني غير صحيحة. تحقق منه ثم أعد المحاولة.';
+  if (code.includes('too-many-requests')) return 'تم تجاوز عدد المحاولات المسموح. يُرجى الانتظار دقيقة ثم إعادة المحاولة.';
+  if (code.includes('permission-denied')) return 'ليست لديك صلاحية لتنفيذ هذا الإجراء';
+  return (e as Error)?.message || 'حدث خطأ غير متوقع. يُرجى إعادة المحاولة.';
 }
 
 export { isConfigured };

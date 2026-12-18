@@ -17,7 +17,7 @@ const TABS: { to: string; label: string; icon: IconName; match: string[] }[] = [
 const TITLES: [string, string][] = [
   ['/shop', 'المنتجات'], ['/categories', 'التصنيفات'], ['/product', 'تفاصيل المنتج'], ['/orders/', 'تتبّع الطلب'], ['/orders', 'طلباتي'],
   ['/checkout', 'إتمام الطلب'], ['/login', 'حسابي'], ['/account/addresses', 'عناوين التوصيل'], ['/account/password', 'كلمة المرور'],
-  ['/account/reviews', 'تقييماتي'], ['/account', 'حسابي'], ['/order/', 'وصلنا طلبك'], ['/notifications', 'الإشعارات'], ['/help', 'مركز المساعدة'],
+  ['/account/reviews', 'تقييماتي'], ['/account', 'حسابي'], ['/order/', 'تم إرسال الطلب'], ['/notifications', 'الإشعارات'], ['/help', 'مركز المساعدة'],
   ['/preorders', 'الحجز المسبق'], ['/admin', 'لوحة الإدارة'], ['/page', 'طلوبي'], ['/favorites', 'المفضّلة'],
 ];
 
@@ -40,7 +40,7 @@ export function Layout() {
 
   return (
     <div className="app">
-      {!isConfigured && <div className="preview-bar">نسخة معاينة · كل البيانات تبقى على جهازك فقط</div>}
+      {!isConfigured && <div className="preview-bar">وضع المعاينة · تُحفظ البيانات على هذا الجهاز فقط</div>}
       <header className="topbar">
         <div className="topbar-in">
           {showBack ? (
@@ -74,13 +74,13 @@ export function Layout() {
               <span className="tab-ic"><Icon name={t.icon} /></span>
               {t.label}
               {t.to === '/orders' && count > 0 && <span className="badge" aria-label={`${count} في طلبك الحالي`}>{count}</span>}
-              {t.to === '/account' && alertN > 0 && <span className="badge" aria-label={`${alertN} طلبات تستنى ردك`}>{alertN}</span>}
+              {t.to === '/account' && alertN > 0 && <span className="badge" aria-label={`${alertN} طلبات بانتظار المراجعة`}>{alertN}</span>}
             </NavLink>
           );
         })}
       </nav>
 
-      {isHome && wa && <a className="wa-fab" href={whatsappLink(wa)} target="_blank" rel="noreferrer" aria-label="كلّم طلوبي على واتساب">
+      {isHome && wa && <a className="wa-fab" href={whatsappLink(wa)} target="_blank" rel="noreferrer" aria-label="تواصل معنا عبر واتساب">
         <Icon name="chat" size={22} />
       </a>}
 

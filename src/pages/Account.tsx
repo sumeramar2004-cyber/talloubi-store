@@ -13,8 +13,8 @@ import { Field } from './Checkout';
 
 /** رسائل تظهر أعلى صفحة الدخول عند التحويل إليها */
 const REASONS: Record<string, string> = {
-  cart: 'سجّل دخولك أو افتح حساب في ثواني، وبعدها حط اللي يعجبك في طلبك.',
-  checkout: 'باقي خطوة: سجّل دخولك أو افتح حساب، وكمّل طلبك على طول.',
+  cart: 'سجّل الدخول أو أنشئ حساباً لإضافة المنتجات إلى طلبك.',
+  checkout: 'سجّل الدخول أو أنشئ حساباً لإتمام الطلب.',
 };
 
 export function Login() {
@@ -38,8 +38,8 @@ export function Login() {
     e.preventDefault(); setErr(null);
     if (mode === 'up') {
       const v = validateSignup(f); setErrs(v);
-      if (Object.keys(v).length) return setErr('في حقول ناقصة، شوف الملاحظات باللون الأحمر');
-    } else if (!f.email.trim() || !f.password) return setErr('اكتب بريدك وكلمة المرور باش تدخل');
+      if (Object.keys(v).length) return setErr('يُرجى استكمال الحقول المشار إليها');
+    } else if (!f.email.trim() || !f.password) return setErr('أدخل البريد الإلكتروني وكلمة المرور');
     setBusy(true);
     try {
       if (mode === 'in') await signIn(f.email, f.password);
@@ -54,9 +54,9 @@ export function Login() {
   return (
     <form className="page fade form" onSubmit={submit} noValidate>
       <div className="auth-card">
-        <Talloubi mood={mode === 'in' ? 'wave' : 'happy'} size="sm" say={mode === 'in' ? 'نورت من جديد!' : 'مرحبا بيك معانا!'} />
-        <h1>{mode === 'in' ? 'أهلاً من جديد' : 'افتح حسابك في طلوبي'}</h1>
-        {reason ? <p className="note">{reason}</p> : <p className="muted">{mode === 'in' ? 'سجّل دخولك وكمّل من وين وقفت.' : 'حساب واحد تتابع بيه طلباتك، وتحفظ عناوينك للمرة الجاية.'}</p>}
+        <Talloubi mood={mode === 'in' ? 'wave' : 'happy'} size="sm" say={mode === 'in' ? 'مرحباً بعودتك' : 'أهلاً بك'} />
+        <h1>{mode === 'in' ? 'تسجيل الدخول' : 'إنشاء حساب في طلوبي'}</h1>
+        {reason ? <p className="note">{reason}</p> : <p className="muted">{mode === 'in' ? 'سجّل الدخول لمتابعة طلباتك.' : 'تابع طلباتك واحفظ عناوين التوصيل في حساب واحد.'}</p>}
         <div className="seg" role="tablist">
           <button type="button" role="tab" aria-selected={mode === 'in'} className={mode === 'in' ? 'on' : ''} onClick={() => { setMode('in'); setErr(null); }}>تسجيل الدخول</button>
           <button type="button" role="tab" aria-selected={mode === 'up'} className={mode === 'up' ? 'on' : ''} onClick={() => { setMode('up'); setErr(null); }}>إنشاء حساب</button>
@@ -72,11 +72,11 @@ export function Login() {
           </>
         )}
         {err && <p className="alert" role="alert">{err}</p>}
-        <button className="btn btn-brand btn-block" disabled={busy}>{busy ? 'لحظة…' : mode === 'in' ? 'دخول' : 'افتح حسابي'}</button>
+        <button className="btn btn-brand btn-block" disabled={busy}>{busy ? 'جارٍ التنفيذ…' : mode === 'in' ? 'تسجيل الدخول' : 'إنشاء الحساب'}</button>
         {mode === 'in' && (
           <button type="button" className="link-btn" onClick={async () => {
-            if (!f.email) return setErr('اكتب بريدك فوق، ونبعتولك رابط تغيير كلمة المرور');
-            try { await resetPassword(f.email); showToast('بعتنالك رابط على بريدك، شوفه (وشوف الرسائل غير المرغوبة زادة)'); } catch (x) { setErr(authErrorMessage(x)); }
+            if (!f.email) return setErr('أدخل بريدك الإلكتروني لإرسال رابط إعادة تعيين كلمة المرور');
+            try { await resetPassword(f.email); showToast('تم إرسال رابط إعادة التعيين إلى بريدك الإلكتروني. تحقق أيضاً من الرسائل غير المرغوب فيها'); } catch (x) { setErr(authErrorMessage(x)); }
           }}>نسيت كلمة المرور؟</button>
         )}
       </div>
@@ -94,17 +94,17 @@ export function ProfileForm({ user, onDone, title }: { user: UserProfile; onDone
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     const v: Record<string, string> = {};
-    if (f.name.trim().length < 3) v.name = 'اكتب اسمك الكامل (3 حروف على الأقل)';
-    if (!isValidPhone(f.phone)) v.phone = f.phone.trim() ? 'الرقم هذا مش صحيح، اكتبه هكي: 0912345678' : 'رقم الهاتف مطلوب';
-    if (f.phone2.trim() && !isValidPhone(f.phone2)) v.phone2 = 'الرقم الإضافي مش صحيح';
-    if (!f.cityId) v.city = 'اختر مدينتك';
-    else if (f.cityId === 'other' && f.other.trim().length < 2) v.other = 'اكتب اسم مدينتك';
+    if (f.name.trim().length < 3) v.name = 'أدخل الاسم الكامل (3 أحرف على الأقل)';
+    if (!isValidPhone(f.phone)) v.phone = f.phone.trim() ? 'رقم الهاتف غير صحيح، أدخله بالصيغة 0912345678' : 'رقم الهاتف مطلوب';
+    if (f.phone2.trim() && !isValidPhone(f.phone2)) v.phone2 = 'الرقم الإضافي غير صحيح';
+    if (!f.cityId) v.city = 'اختر المدينة';
+    else if (f.cityId === 'other' && f.other.trim().length < 2) v.other = 'أدخل اسم المدينة';
     setErrs(v); if (Object.keys(v).length) return;
     setBusy(true);
     try {
       const c = resolveCity(cities, f.cityId, f.other);
       await saveProfile(user, { name: f.name, phone: f.phone, phone2: f.phone2, city: c.city, cityId: c.cityId });
-      showToast('تمام، بياناتك محفوظة ✓'); onDone?.();
+      showToast('تم حفظ بياناتك'); onDone?.();
     } catch (x) { showToast(authErrorMessage(x)); } finally { setBusy(false); }
   };
   return (
@@ -114,7 +114,7 @@ export function ProfileForm({ user, onDone, title }: { user: UserProfile; onDone
       <Field label="رقم الهاتف الأساسي" error={errs.phone}><input type="tel" dir="ltr" inputMode="tel" placeholder="09X XXX XXXX" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></Field>
       <Field label="رقم إضافي (اختياري)" error={errs.phone2}><input type="tel" dir="ltr" inputMode="tel" placeholder="09X XXX XXXX" value={f.phone2} onChange={(e) => setF({ ...f, phone2: e.target.value })} /></Field>
       <CityPicker cities={cities} cityId={f.cityId} other={f.other} errCity={errs.city} errOther={errs.other} onChange={(cityId, other) => setF({ ...f, cityId, other })} />
-      <button className="btn btn-brand btn-block" disabled={busy}>{busy ? 'لحظة، نحفظو…' : 'حفظ البيانات'}</button>
+      <button className="btn btn-brand btn-block" disabled={busy}>{busy ? 'جارٍ الحفظ…' : 'حفظ البيانات'}</button>
     </form>
   );
 }
@@ -133,8 +133,8 @@ export function OrderMoney({ o }: { o: Order }) {
     <div className="money">
       <div><span>المنتجات</span><span>{formatPrice(o.subtotal)}</span></div>
       {!!o.discount && <div className="discount"><span>الخصم{o.couponCode ? ` (${o.couponCode})` : ''}</span><span>− {formatPrice(o.discount)}</span></div>}
-      <div><span>التوصيل{o.delivery.city ? ` (${o.delivery.city})` : ''}</span><span>{legacy ? 'نأكده معاك' : fee === null ? 'نحدده معاك قريب' : formatPrice(fee ?? 0)}</span></div>
-      <div className="total"><span>الإجمالي</span><strong>{o.total != null ? formatPrice(o.total) : `${formatPrice(o.subtotal - (o.discount ?? 0))} + التوصيل`}</strong></div>
+      <div><span>التوصيل{o.delivery.city ? ` (${o.delivery.city})` : ''}</span><span>{legacy ? 'تُؤكَّد معك' : fee === null ? 'تُحدَّد قريباً' : formatPrice(fee ?? 0)}</span></div>
+      <div className="total"><span>الإجمالي</span><strong>{o.total != null ? formatPrice(o.total) : `${formatPrice(o.subtotal - (o.discount ?? 0))} + رسوم التوصيل`}</strong></div>
     </div>
   );
 }
@@ -159,7 +159,7 @@ export function Account() {
   if (!user) {
     return (
       <div className="page fade">
-        <EmptyState mood="wave" say="أهلاً!" title="حسابك في طلوبي" text="سجّل دخولك وتابع طلباتك وإشعاراتك، وطلوبي يتفكرلك عناوينك."
+        <EmptyState mood="wave" title="حسابك في طلوبي" text="سجّل الدخول لمتابعة طلباتك وإشعاراتك وإدارة عناوين التوصيل."
           action={<div className="stack"><Link to="/login" className="btn btn-brand btn-block">تسجيل الدخول</Link><Link to="/login?mode=up" className="btn btn-outline btn-block">إنشاء حساب جديد</Link></div>} />
         <MenuLink to="/help" icon="help" label="مركز المساعدة" />
       </div>
@@ -173,12 +173,12 @@ export function Account() {
     <div className="page fade">
       <div className="me">
         <span className="avatar">{(user.name || user.email).trim().charAt(0).toUpperCase()}</span>
-        <span><strong>أهلاً {user.name || ''}</strong><small className="muted">{user.email}{user.city ? ` · ${user.city}` : ''}</small></span>
+        <span><strong>مرحباً، {user.name || ''}</strong><small className="muted">{user.email}{user.city ? ` · ${user.city}` : ''}</small></span>
         {!incomplete && <button className="icon-btn" aria-label="تعديل بياناتي" onClick={() => setEditing((x) => !x)}><Icon name="edit" size={18} /></button>}
       </div>
-      {user.banned && <div className="mood-card"><Talloubi mood="sorry" size="xs" /><div><strong>حسابك موقوف مؤقتاً عن الطلبات</strong><p>كلّمنا على واتساب ونعاونوك نحلّوها.</p></div></div>}
+      {user.banned && <div className="mood-card"><Talloubi mood="sorry" size="xs" /><div><strong>تم إيقاف إرسال الطلبات من حسابك مؤقتاً</strong><p>يُرجى التواصل معنا عبر واتساب للمساعدة.</p></div></div>}
 
-      {incomplete && <ProfileForm user={user} title="باقي شوية: كمّل اسمك ورقمك ومدينتك" />}
+      {incomplete && <ProfileForm user={user} title="أكمل بياناتك: الاسم ورقم الهاتف والمدينة" />}
       {!incomplete && editing && <ProfileForm user={user} title="تعديل بياناتي" onDone={() => setEditing(false)} />}
 
       {isTeamRole(user.role) && (

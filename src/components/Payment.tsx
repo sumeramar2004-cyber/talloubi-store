@@ -11,7 +11,7 @@ function CopyRow({ label, value }: { label: string; value: string }) {
     <div className="bank-row">
       <span><small>{label}</small><strong dir="auto">{value}</strong></span>
       <button type="button" className="icon-btn" aria-label={`نسخ ${label}`} onClick={async () => {
-        try { await navigator.clipboard.writeText(value); showToast('نسخناه ✓'); } catch { showToast('ما قدرناش ننسخ، انسخه بإيدك'); }
+        try { await navigator.clipboard.writeText(value); showToast('تم النسخ'); } catch { showToast('تعذّر النسخ، يُرجى النسخ يدوياً'); }
       }}><Icon name="copy" size={18} /></button>
     </div>
   );
@@ -21,12 +21,12 @@ function CopyRow({ label, value }: { label: string; value: string }) {
 export function BankCard({ bank, amountText }: { bank: BankDetails; amountText?: string }) {
   return (
     <div className="bank-card">
-      <div className="bank-head"><Icon name="bank" /> <strong>حوّل على الحساب هذا</strong></div>
+      <div className="bank-head"><Icon name="bank" /> <strong>بيانات التحويل</strong></div>
       <CopyRow label="المصرف" value={bank.bankName} />
       <CopyRow label="اسم صاحب الحساب" value={bank.accountName} />
       <CopyRow label="رقم الحساب" value={bank.accountNumber} />
       <CopyRow label="IBAN" value={bank.iban} />
-      {amountText && <p className="sm">المبلغ: <strong>{amountText}</strong></p>}
+      {amountText && <p className="sm">المبلغ المطلوب: <strong>{amountText}</strong></p>}
       {bank.instructions && <p className="sm pre">{bank.instructions}</p>}
     </div>
   );
@@ -48,7 +48,7 @@ export function ProofInputs({ transferRef, onRef, proof, onProof }: {
         const f = e.target.files?.[0]; e.target.value = ''; if (!f) return;
         setBusy(true); setErr(null);
         try { onProof(await compressImage(f, { maxDim: 1400, maxBytes: 700_000 })); }
-        catch (x) { setErr(x instanceof ImageError ? x.message : 'ما قدرناش نقرو الصورة، جرّب صورة ثانية'); }
+        catch (x) { setErr(x instanceof ImageError ? x.message : 'تعذّرت قراءة الصورة، يُرجى اختيار صورة أخرى'); }
         finally { setBusy(false); }
       }} />
       {proof ? (
@@ -58,7 +58,7 @@ export function ProofInputs({ transferRef, onRef, proof, onProof }: {
         </div>
       ) : (
         <button type="button" className="btn btn-outline btn-sm" disabled={busy} onClick={() => input.current?.click()}>
-          <Icon name="image" size={18} /> {busy ? 'لحظة، نجهّزو الصورة…' : 'إرفاق صورة إيصال التحويل'}
+          <Icon name="image" size={18} /> {busy ? 'جارٍ تجهيز الصورة…' : 'إرفاق صورة إيصال التحويل'}
         </button>
       )}
       {err && <small className="err">{err}</small>}

@@ -16,8 +16,8 @@ export function FavButton({ id, name, className = 'fav-btn' }: { id: string; nam
       aria-label={on ? `إزالة ${name} من المفضّلة` : `إضافة ${name} للمفضّلة`}
       onClick={(e) => {
         e.preventDefault(); e.stopPropagation();
-        if (!toggleFavorite(id)) { showToast('سجّل دخولك وطلوبي يحفظلك اللي عجبك ♥'); nav(`/login?next=${encodeURIComponent(`/product/${id}`)}`); return; }
-        showToast(on ? 'شلناه من المفضّلة' : 'تمام، حطيناه في المفضّلة ♥');
+        if (!toggleFavorite(id)) { showToast('سجّل الدخول لحفظ المنتجات في المفضّلة'); nav(`/login?next=${encodeURIComponent(`/product/${id}`)}`); return; }
+        showToast(on ? 'تمت الإزالة من المفضّلة' : 'تمت الإضافة إلى المفضّلة');
       }}>
       <Icon name="heart" size={18} />
     </button>
@@ -34,13 +34,13 @@ export function ProductCard({ p, wide = false }: { p: Product; wide?: boolean })
       <span className="pcard-img">
         <Img src={p.images[0] ?? './brand/mascot.webp'} alt="" loading="lazy" />
         {p.preorder && <span className="pill pill-brand">حجز مسبق</span>}
-        {!p.preorder && !available && <span className="pill pill-dark">خلص مؤقتاً</span>}
+        {!p.preorder && !available && <span className="pill pill-dark">غير متوفر</span>}
       </span>
       <span className="pcard-body">
         <span className="pcard-name">{p.name}</span>
         <span className="pcard-price">{formatPrice(p.price)}</span>
         {colors.length > 1 && (
-          <span className="dots" aria-label={`${p.variants.length} ألوان`}>
+          <span className="dots" aria-label={`${p.variants.length} خيارات ألوان`}>
             {colors.map((v) => <span key={v.id} style={{ background: v.hex }} />)}
           </span>
         )}
@@ -63,7 +63,7 @@ export function EmptyState({ title, text, action, mood = 'wave', say }: { title:
 
 export function Skeleton({ n = 4 }: { n?: number }) {
   return (
-    <div className="grid2" aria-busy="true" aria-label="لحظة، طلوبي يجيب المنتجات">
+    <div className="grid2" aria-busy="true" aria-label="جارٍ تحميل المنتجات">
       {Array.from({ length: n }, (_, i) => <div key={i} className="skel" />)}
     </div>
   );
