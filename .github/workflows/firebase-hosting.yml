@@ -1,0 +1,56 @@
+name: Deploy store to Firebase Hosting
+
+# ينشر المتجر على Firebase Hosting (مجاني في خطة Spark) عند كل دمج في main.
+# يحتاج سرّ المستودع FIREBASE_SERVICE_ACCOUNT (ملف JSON لحساب الخدمة)،
+# ومتغيّر المستودع FIREBASE_SITE اختيارياً (اسم الموقع، مثل talloubi → talloubi.web.app).
+# ينشر الواجهة فقط (hosting)؛ قواعد Firestore تُنشر يدوياً من الكونسول.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firebase-hosting
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+      SITE: ${{ vars.FIREBASE_SITE }}
+    steps:
+      - name: Check credentials
+        id: creds
+        run: |
+          if [ -z "$SA" ]; then
+            echo "::notice::FIREBASE_SERVICE_ACCOUNT is not set; skipping Firebase deploy."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.creds.outputs.ok == 'true'
+      - uses: actions/setup-node@v4
+        if: steps.creds.outputs.ok == 'true'
+        with:
+          node-version: 22
+          cache: npm
+      - if: steps.creds.outputs.ok == 'true'
+        run: npm ci
+      - if: steps.creds.outputs.ok == 'true'
+        run: npm run typecheck && npm test && npm run build
+      - name: Deploy
+        if: steps.creds.outputs.ok == 'true'
+        run: |
+          printf '%s' "$SA" > "$RUNNER_TEMP/sa.json"
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json"
+          if [ -n "$SITE" ]; then
+            node -e "const f=require('./firebase.json');f.hosting.site=process.env.SITE;require('fs').writeFileSync('firebase.json',JSON.stringify(f,null,2))"
+          fi
+          npx firebase deploy --only hosting --project talloubi-new --non-interactive
+          rm -f "$RUNNER_TEMP/sa.json"
