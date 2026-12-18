@@ -4,6 +4,7 @@ import { formatPrice, isAvailable } from '../lib/logic';
 import { useStore } from '../lib/store';
 import { Icon } from './Icon';
 import { Img } from './Img';
+import { Talloubi, type Mood } from './Talloubi';
 
 /** زر المفضّلة — الزائر يُحوَّل لتسجيل الدخول */
 export function FavButton({ id, name, className = 'fav-btn' }: { id: string; name: string; className?: string }) {
@@ -15,8 +16,8 @@ export function FavButton({ id, name, className = 'fav-btn' }: { id: string; nam
       aria-label={on ? `إزالة ${name} من المفضّلة` : `إضافة ${name} للمفضّلة`}
       onClick={(e) => {
         e.preventDefault(); e.stopPropagation();
-        if (!toggleFavorite(id)) { showToast('سجّل دخولك لحفظ المفضّلة'); nav(`/login?next=${encodeURIComponent(`/product/${id}`)}`); return; }
-        showToast(on ? 'أُزيل من المفضّلة' : 'أُضيف للمفضّلة ♥');
+        if (!toggleFavorite(id)) { showToast('سجّل دخولك وطلوبي يحفظلك اللي عجبك ♥'); nav(`/login?next=${encodeURIComponent(`/product/${id}`)}`); return; }
+        showToast(on ? 'شلناه من المفضّلة' : 'تمام، حطيناه في المفضّلة ♥');
       }}>
       <Icon name="heart" size={18} />
     </button>
@@ -33,7 +34,7 @@ export function ProductCard({ p, wide = false }: { p: Product; wide?: boolean })
       <span className="pcard-img">
         <Img src={p.images[0] ?? './brand/mascot.webp'} alt="" loading="lazy" />
         {p.preorder && <span className="pill pill-brand">حجز مسبق</span>}
-        {!p.preorder && !available && <span className="pill pill-dark">نفدت الكمية</span>}
+        {!p.preorder && !available && <span className="pill pill-dark">خلص مؤقتاً</span>}
       </span>
       <span className="pcard-body">
         <span className="pcard-name">{p.name}</span>
@@ -49,10 +50,10 @@ export function ProductCard({ p, wide = false }: { p: Product; wide?: boolean })
   );
 }
 
-export function EmptyState({ title, text, action }: { title: string; text: string; action?: React.ReactNode }) {
+export function EmptyState({ title, text, action, mood = 'wave', say }: { title: string; text: string; action?: React.ReactNode; mood?: Mood; say?: string }) {
   return (
     <div className="empty">
-      <img src="./brand/mascot.webp" alt="" className="empty-mascot bob" />
+      <Talloubi mood={mood} say={say} />
       <h2>{title}</h2>
       <p>{text}</p>
       {action}
@@ -62,7 +63,7 @@ export function EmptyState({ title, text, action }: { title: string; text: strin
 
 export function Skeleton({ n = 4 }: { n?: number }) {
   return (
-    <div className="grid2" aria-busy="true" aria-label="جارٍ التحميل">
+    <div className="grid2" aria-busy="true" aria-label="لحظة، طلوبي يجيب المنتجات">
       {Array.from({ length: n }, (_, i) => <div key={i} className="skel" />)}
     </div>
   );

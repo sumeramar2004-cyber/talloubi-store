@@ -22,18 +22,18 @@ export function CityPicker({ cities, cityId, other, onChange, showFee, errCity, 
     <>
       {all.length > 5 && (
         <div className="city-search">
-          <input type="search" aria-label="ابحث عن مدينة" placeholder="ابحث عن مدينتك…" value={q} onChange={(e) => {
+          <input type="search" aria-label="ابحث عن مدينة" placeholder="اكتب اسم مدينتك…" value={q} onChange={(e) => {
             const v = e.target.value; setQ(v);
             const m = searchCities(all, v);
             if (v.trim() && m.length === 1 && m[0].id !== cityId) onChange(m[0].id, other);
           }} />
-          {q.trim() && !found.length && <small className="muted">لا توجد مدينة بهذا الاسم — اختر «مدينة أخرى» واكتب اسمها.</small>}
+          {q.trim() && !found.length && <small className="muted">ما لقيناش مدينة بالاسم هذا. اختار «مدينة أخرى» واكتب اسمها.</small>}
         </div>
       )}
       <label className={errCity ? 'field has-err' : 'field'}>
         <span>المدينة</span>
         <select aria-label="المدينة" value={cityId} onChange={(e) => onChange(e.target.value, other)} aria-invalid={!!errCity}>
-          <option value="">اختر المدينة</option>
+          <option value="">اختار مدينتك</option>
           {list.map((c) => <option key={c.id} value={c.id}>{c.name}{showFee ? ` — توصيل ${formatPrice(c.fee)}` : ''}</option>)}
           <option value="other">مدينة أخرى</option>
         </select>

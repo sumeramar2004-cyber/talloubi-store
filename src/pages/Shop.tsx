@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Icon } from '../components/Icon';
+import { Talloubi } from '../components/Talloubi';
 import { EmptyState, ProductCard, Skeleton } from '../components/ProductCard';
 import { queryProducts, type SortKey } from '../lib/logic';
 import { useStore } from '../lib/store';
@@ -32,17 +33,17 @@ export function Shop({ preorderOnly = false }: { preorderOnly?: boolean }) {
     <div className="page fade">
       {preorderOnly && (
         <section className="pre-hero">
-          <img src="./brand/mascot.webp" alt="" />
+          <Talloubi mood="wait" size="sm" />
           <div>
             <h2>الحجز المسبق</h2>
-            <p>منتجات في الطريق إلينا. احجزها الآن بالدفع عند الاستلام، ونبلغك بموعد التوفر.</p>
+            <p>منتجات جاية في الطريق. احجز نصيبك توا وادفع عند الاستلام، وطلوبي يبلغك أول ما توصل.</p>
           </div>
         </section>
       )}
       <form className="search" role="search" onSubmit={(e) => { e.preventDefault(); input.current?.blur(); }}>
         <Icon name="search" size={18} />
         <label htmlFor="q" className="sr-only">ابحث</label>
-        <input id="q" ref={input} value={text} onChange={(e) => setText(e.target.value)} placeholder="ابحث باسم المنتج أو وصفه" enterKeyHint="search" />
+        <input id="q" ref={input} value={text} onChange={(e) => setText(e.target.value)} placeholder="شن تدوّر عليه؟" enterKeyHint="search" />
         {text && <button type="button" className="icon-btn sm" aria-label="مسح البحث" onClick={() => setText('')}><Icon name="close" size={16} /></button>}
       </form>
 
@@ -55,19 +56,20 @@ export function Shop({ preorderOnly = false }: { preorderOnly?: boolean }) {
       )}
 
       <div className="toolbar">
-        <span className="muted sm">{list.length ? `${list.length} منتج` : 'لا نتائج'}</span>
+        <span className="muted sm">{list.length ? `${list.length} منتج` : 'ما فيش نتائج'}</span>
         <button className="btn-ghost" onClick={() => setSheet(true)}><Icon name="sort" size={16} /> {SORTS.find((s) => s.k === sort)?.label}{inStock ? ' · المتوفر' : ''}</button>
       </div>
 
       {catalogError ? (
-        <EmptyState title="صار خلل بسيط" text={catalogError} action={<button className="btn btn-outline" onClick={() => void reloadCatalog()}>إعادة المحاولة</button>} />
+        <EmptyState mood="fix" say="لحظة، نصلّحها…" title="المنتجات ما حمّلتش" text={catalogError} action={<button className="btn btn-outline" onClick={() => void reloadCatalog()}>جرّب مرة ثانية</button>} />
       ) : !catalogReady ? <Skeleton /> : list.length ? (
         <div className="grid2">{list.map((p) => <ProductCard key={p.id} p={p} />)}</div>
       ) : (
         <EmptyState
-          title={text ? 'ما لقينا شي بهذا الاسم' : cat === 'preorder' ? 'الحجز المسبق قريباً' : 'منتجات جديدة في الطريق'}
-          text={text ? 'جرّب كلمة أبسط أو تصفّح كل المنتجات.' : 'طلوبي يجهّز هذا القسم. تابعنا ليصلك الجديد أولاً.'}
-          action={<button className="btn btn-outline" onClick={() => { setText(''); if (!preorderOnly) pick('all'); }}>تصفّح كل المنتجات</button>}
+          mood={text ? 'search' : 'prepare'} say={text ? 'هممم…' : undefined}
+          title={text ? `ما لقيناش «${text.trim()}»` : cat === 'preorder' ? 'الحجز المسبق جاي قريب' : 'منتجات جديدة في الطريق'}
+          text={text ? 'جرّب كلمة أقصر أو اسم ثاني، أو شوف كل المنتجات.' : 'طلوبي يرتب في هذا القسم توا. ارجعلنا قريب!'}
+          action={<button className="btn btn-outline" onClick={() => { setText(''); if (!preorderOnly) pick('all'); }}>شوف كل المنتجات</button>}
         />
       )}
 

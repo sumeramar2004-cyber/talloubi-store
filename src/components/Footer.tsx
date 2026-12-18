@@ -57,7 +57,7 @@ export function Footer() {
         {pays.length > 0 && (<div><h3>طرق الدفع</h3><p>{pays.map((m) => PAYMENT_LABEL[m]).join(' · ')}</p></div>)}
         <div>
           <h3>التوصيل</h3>
-          <p>{settings.deliveryNote || (nCities ? `نوصّل إلى ${citiesCount(nCities)} بأسعار واضحة تظهر عند إتمام الطلب، ومدن أخرى بعد التواصل معنا.` : 'يظهر سعر التوصيل حسب مدينتك عند إتمام الطلب.')}</p>
+          <p>{settings.deliveryNote || (nCities ? `نوصّلو لـ${citiesCount(nCities)} بأسعار واضحة تبانلك قبل ما تأكد، والمدن الثانية نتفاهمو عليها بالتليفون.` : 'سعر التوصيل حسب مدينتك، ويبانلك قبل ما تأكد الطلب.')}</p>
         </div>
       </div>
 

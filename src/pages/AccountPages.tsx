@@ -4,6 +4,7 @@ import { Icon } from '../components/Icon';
 import { CityPicker, initialCity, resolveCity } from '../components/CityPicker';
 import { EmptyState } from '../components/ProductCard';
 import { Stars } from '../components/Stars';
+import { Talloubi } from '../components/Talloubi';
 import { authErrorMessage, changePassword, saveAddresses } from '../lib/api';
 import { myReviews } from '../lib/api-extra';
 import { validateAddress } from '../lib/logic';
@@ -34,21 +35,21 @@ export function Addresses() {
   };
   return (
     <div className="page fade">
-      {list.length === 0 && !edit && <EmptyState title="لا توجد عناوين محفوظة" text="احفظ عنوانك مرة، واختره بلمسة عند كل طلب." />}
+      {list.length === 0 && !edit && <EmptyState mood="deliver" title="ما فيش عناوين محفوظة" text="احفظ عنوانك مرة وحدة، وفي كل طلب تختاره بلمسة. طلوبي يتفكره عنك." />}
       <div className="stack">
         {list.map((a) => (
           <div key={a.id} className="a-card pad addr-card">
             <div className="addr-head">
               <strong>{a.label || 'عنوان'}</strong>
               {user.defaultAddress === a.id ? <span className="pill pill-ok">الافتراضي</span>
-                : <button className="link-btn sm" disabled={busy} onClick={() => void save(list, a.id, 'تم تحديد العنوان الافتراضي ✓')}>اجعله الافتراضي</button>}
+                : <button className="link-btn sm" disabled={busy} onClick={() => void save(list, a.id, 'تمام، صار هذا عنوانك الأساسي ✓')}>اجعله الافتراضي</button>}
             </div>
             <p className="sm">{a.name} · <span dir="ltr">{a.phone}</span></p>
             <p className="muted sm">{a.city} — {a.address}{a.notes ? ` · ${a.notes}` : ''}</p>
             <div className="row-btns">
               <button className="btn btn-outline btn-sm" onClick={() => setEdit(a)}><Icon name="edit" size={16} /> تعديل</button>
               <button className="btn btn-outline btn-sm danger" disabled={busy} onClick={() => {
-                if (window.confirm(`حذف العنوان «${a.label || a.address}»؟`)) void save(list.filter((x) => x.id !== a.id), user.defaultAddress === a.id ? '' : user.defaultAddress ?? '', 'تم حذف العنوان');
+                if (window.confirm(`نمسحو العنوان «${a.label || a.address}»؟`)) void save(list.filter((x) => x.id !== a.id), user.defaultAddress === a.id ? '' : user.defaultAddress ?? '', 'مسحنا العنوان');
               }}><Icon name="trash" size={16} /> حذف</button>
             </div>
           </div>
@@ -56,7 +57,7 @@ export function Addresses() {
       </div>
       {edit ? <AddressForm a={edit} cities={cities} busy={busy} onCancel={() => setEdit(null)} onSave={(a) => {
         const next = a.id ? list.map((x) => (x.id === a.id ? a : x)) : [...list, { ...a, id: `a${Date.now().toString(36)}` }];
-        void save(next, user.defaultAddress || next[0].id, 'تم حفظ العنوان ✓');
+        void save(next, user.defaultAddress || next[0].id, 'تمام، العنوان محفوظ ✓');
       }} /> : list.length < 10 && (
         <button className="btn btn-brand btn-block" onClick={() => setEdit({ ...blank(), name: user.name, phone: user.phone ?? '', cityId: user.cityId ?? null, city: user.city ?? '' })}>
           <Icon name="plus" size={18} /> إضافة عنوان</button>
@@ -86,7 +87,7 @@ function AddressForm({ a, cities, busy, onSave, onCancel }: { a: Address; cities
       <Field label="ملاحظات (اختياري)"><input value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
       <div className="row2">
         <button type="button" className="btn btn-outline" onClick={onCancel}>إلغاء</button>
-        <button className="btn btn-brand" disabled={busy}>{busy ? 'جارٍ الحفظ…' : 'حفظ العنوان'}</button>
+        <button className="btn btn-brand" disabled={busy}>{busy ? 'لحظة، نحفظو…' : 'حفظ العنوان'}</button>
       </div>
     </form>
   );
@@ -102,14 +103,14 @@ export function PasswordPage() {
   return (
     <form className="page fade form" noValidate onSubmit={async (e) => {
       e.preventDefault(); setErr(null);
-      if (!f.current) return setErr('اكتب كلمة المرور الحالية');
-      if (f.next.length < 6) return setErr('كلمة المرور الجديدة 6 أحرف على الأقل');
-      if (f.next !== f.again) return setErr('كلمتا المرور غير متطابقتين');
+      if (!f.current) return setErr('اكتب كلمة المرور الحالية الأول');
+      if (f.next.length < 6) return setErr('كلمة المرور الجديدة لازم 6 حروف على الأقل');
+      if (f.next !== f.again) return setErr('الكلمتين مش نفس الشي، اكتبهم مرة ثانية');
       setBusy(true);
-      try { await changePassword(f.current, f.next); showToast('تم تغيير كلمة المرور ✓'); setF({ current: '', next: '', again: '' }); }
+      try { await changePassword(f.current, f.next); showToast('تمام، تغيّرت كلمة المرور ✓'); setF({ current: '', next: '', again: '' }); }
       catch (x) { setErr(authErrorMessage(x)); } finally { setBusy(false); }
     }}>
-      <h2>تغيير كلمة المرور</h2>
+      <div className="mood-card"><Talloubi mood="secure" size="xs" /><div><h2>تغيير كلمة المرور</h2><p>اختار كلمة قوية وما تشاركهاش مع حد. طلوبي يحمي حسابك.</p></div></div>
       <Field label="كلمة المرور الحالية"><input type="password" autoComplete="current-password" value={f.current} onChange={(e) => setF({ ...f, current: e.target.value })} /></Field>
       <Field label="كلمة المرور الجديدة"><input type="password" autoComplete="new-password" value={f.next} onChange={(e) => setF({ ...f, next: e.target.value })} /></Field>
       <Field label="تأكيد كلمة المرور الجديدة"><input type="password" autoComplete="new-password" value={f.again} onChange={(e) => setF({ ...f, again: e.target.value })} /></Field>
@@ -128,7 +129,7 @@ export function MyReviewsPage() {
   return (
     <div className="page fade">
       {list === null ? <div className="skel tall" /> : !list.length ? (
-        <EmptyState title="لا توجد تقييمات بعد" text="بعد استلام طلبك تقدر تقيّم كل منتج من صفحة تتبّع الطلب." action={<Link to="/orders?tab=orders" className="btn btn-brand">طلباتي</Link>} />
+        <EmptyState mood="love" title="ما قيّمتش حتى منتج بعد" text="أول ما يوصلك طلبك، قيّم كل منتج من صفحة الطلب. رأيك يفرق معانا!" action={<Link to="/orders?tab=orders" className="btn btn-brand">طلباتي</Link>} />
       ) : (
         <div className="stack">
           {list.map((r) => (

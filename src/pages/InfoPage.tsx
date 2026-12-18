@@ -17,7 +17,7 @@ export function InfoPage() {
   return (
     <div className="page fade info-page">
       <h1>{PAGE_TITLES[k]}</h1>
-      {text ? <div className="pre">{text}</div> : <EmptyState title="قريباً" text="سننشر هذه الصفحة قريباً. لأي استفسار تواصل معنا." />}
+      {text ? <div className="pre">{text}</div> : <EmptyState mood="think" title="الصفحة هذي جاية قريب" text="طلوبي يكتب فيها توا. لو عندك سؤال، كلّمنا على واتساب." />}
     </div>
   );
 }

@@ -3,13 +3,14 @@ import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } 
 import { Icon } from '../components/Icon';
 import { EmptyState, ProductCard } from '../components/ProductCard';
 import { Img } from '../components/Img';
+import { Talloubi } from '../components/Talloubi';
 import { Stars } from '../components/Stars';
 import { BankCard, ProofInputs } from '../components/Payment';
 import { authErrorMessage, getBank, getOrder, submitPayment, watchMyOrders } from '../lib/api';
 import { myReviews, reviewId, saveReview } from '../lib/api-extra';
 import {
   canReview, complementProducts, customerStatus, formatPrice, invoiceAvailable, orderStage, PAYMENT_LABEL, paymentLabel, paymentStatusOf,
-  STATUS_LABEL, STATUS_SHORT, STATUS_STEPS, whatsappLink,
+  stageVoice, STATUS_LABEL, STATUS_SHORT, STATUS_STEPS, whatsappLink,
 } from '../lib/logic';
 import { useStore } from '../lib/store';
 import { WHATSAPP } from '../lib/firebase';
@@ -88,7 +89,7 @@ export function MyOrders() {
           {err && <p className="alert">{err}</p>}
           {orders === null ? <div className="skel tall" /> : orders.length ? (
             <div className="stack">{orders.map((o) => <OrderCard key={o.id} o={o} />)}</div>
-          ) : <EmptyState title="لا توجد طلبات بعد" text="أول طلب لك يظهر هنا مع كل مراحله." action={<Link to="/shop" className="btn btn-brand">ابدأ التسوق</Link>} />}
+          ) : <EmptyState mood="wave" say="أهلاً بيك!" title="ما عندك طلبات بعد" text="أول طلب ليك يبان هنا، وطلوبي يتابعه معاك خطوة بخطوة لين يوصلك." action={<Link to="/shop" className="btn btn-brand">يلا نبدو التسوّق</Link>} />}
         </>
       )}
     </div>
@@ -109,7 +110,7 @@ function OrderCard({ o }: { o: Order }) {
         <span className="muted sm">{dt(o.createdAt)} · {count} قطعة</span>
         <strong>{o.total != null ? formatPrice(o.total) : `${formatPrice(o.subtotal - (o.discount ?? 0))} +`}</strong>
       </div>
-      {orderStage(o) === 'awaiting_proof' && <p className="note sm">أرفق صورة إثبات التحويل لإكمال طلبك ←</p>}
+      {orderStage(o) === 'awaiting_proof' && <p className="note sm">باقي خطوة: أرفق صورة إيصال التحويل ←</p>}
     </Link>
   );
 }
@@ -131,8 +132,8 @@ function CurrentOrder() {
   if (!cart.length) {
     return (
       <>
-        <EmptyState title="ما في طلب حالي" text="اختر منتجاتك وتلقاها هنا لمراجعتها قبل الإرسال." action={<Link to="/shop" className="btn btn-brand">تصفّح المنتجات</Link>} />
-        {suggest.length > 0 && <Suggestions title="مقترحات لك" list={suggest} />}
+        <EmptyState mood="shop" say="فاضي؟ نعبّوه!" title="طلبك الحالي فاضي" text="اكتشف منتجاتنا وحط اللي يعجبك هنا، تراجعه على راحتك قبل ما ترسله." action={<Link to="/shop" className="btn btn-brand">يلا نكتشف المنتجات</Link>} />
+        {suggest.length > 0 && <Suggestions title="طلوبي يقترحلك" list={suggest} />}
       </>
     );
   }
@@ -148,7 +149,7 @@ function CurrentOrder() {
               <div className="line-body">
                 <strong>{l.name}</strong>
                 <small>{l.variantName}{l.preorder ? ' · حجز مسبق' : ''} · {formatPrice(l.price)} للقطعة</small>
-                {!l.preorder && l.qty > stock && <small className="err">{stock > 0 ? `المتوفر ${stock} فقط` : 'نفد هذا الخيار، احذفه للمتابعة'}</small>}
+                {!l.preorder && l.qty > stock && <small className="err">{stock > 0 ? `باقي ${stock} بس، نقّص الكمية باش تكمّل` : 'هذا الخيار خلص، احذفه باش تكمّل'}</small>}
                 <div className="line-foot">
                   <span className="price">{formatPrice(l.price * l.qty)}</span>
                   <div className="line-acts">
@@ -167,11 +168,11 @@ function CurrentOrder() {
       </ul>
       <div className="summary">
         <div><span>المجموع</span><strong>{formatPrice(subtotal)}</strong></div>
-        <div className="muted"><span>التوصيل وكود الخصم</span><span>في الخطوة التالية</span></div>
+        <div className="muted"><span>التوصيل وكود الخصم</span><span>في الخطوة الجاية</span></div>
       </div>
       {suggest.length > 0 && <Suggestions title="يكمّل طلبك" list={suggest} />}
       <div className="action-bar">
-        <button className="btn btn-brand grow press" disabled={over} onClick={() => nav('/checkout')}>متابعة الطلب · {formatPrice(subtotal)}</button>
+        <button className="btn btn-brand grow press" disabled={over} onClick={() => nav('/checkout')}>كمّل الطلب · {formatPrice(subtotal)}</button>
       </div>
     </>
   );
@@ -205,7 +206,7 @@ export function OrderDetail() {
   if (!authReady) return <div className="page"><div className="skel tall" /></div>;
   if (!user) return <Navigate to={`/login?next=/orders/${id}`} replace />;
   if (o === undefined) return <div className="page"><div className="skel tall" /></div>;
-  if (!o) return <div className="page"><EmptyState title="الطلب غير موجود" text="تأكد من الرابط أو افتح «طلباتي»." action={<Link to="/orders?tab=orders" className="btn btn-brand">طلباتي</Link>} /></div>;
+  if (!o) return <div className="page"><EmptyState mood="search" say="وين مشى؟" title="الطلب هذا مش موجود" text="تأكد من الرابط، أو افتح «طلباتي» وتلقى كل طلباتك." action={<Link to="/orders?tab=orders" className="btn btn-brand">افتح طلباتي</Link>} /></div>;
 
   const st = orderStage(o);
   const canCancelAsk = o.status !== 'delivered' && o.status !== 'cancelled';
@@ -216,7 +217,7 @@ export function OrderDetail() {
         <StatusPill o={o} />
       </div>
       <Progress o={o} />
-      {o.status === 'cancelled' && <p className="alert">أُلغي هذا الطلب{o.cancelReason ? `: ${o.cancelReason}` : ''}</p>}
+      <StageCard o={o} />
 
       {o.payment === 'bank' && st !== 'cancelled' && paymentStatusOf(o) !== 'paid' && (
         <ProofBox o={o} bank={bank} onSent={(p) => setO({ ...o, ...p })} actorName={actor.name} />
@@ -258,15 +259,15 @@ export function OrderDetail() {
       <div className="stack">
         {invoiceAvailable(o, false)
           ? <Link to={`/invoice/${o.id}`} className="btn btn-outline btn-block"><Icon name="print" size={18} /> الفاتورة</Link>
-          : o.status !== 'cancelled' && <p className="muted sm center">الفاتورة تتوفر للطباعة بعد استلام الطلب.</p>}
+          : o.status !== 'cancelled' && <p className="muted sm center">الفاتورة تبان هنا أول ما تستلم طلبك.</p>}
         {wa && (
           <a className="btn btn-outline btn-block" target="_blank" rel="noreferrer" href={whatsappLink(wa, canCancelAsk
-            ? `مرحباً طلوبي، أريد الاستفسار عن طلبي رقم ${o.number}`
-            : `مرحباً طلوبي، بخصوص طلبي رقم ${o.number}`)}><Icon name="whatsapp" size={18} /> تواصل معنا بخصوص الطلب</a>
+            ? `السلام عليكم طلوبي، عندي استفسار على طلبي رقم ${o.number}`
+            : `السلام عليكم طلوبي، بخصوص طلبي رقم ${o.number}`)}><Icon name="whatsapp" size={18} /> عندك سؤال على الطلب؟ كلّمنا</a>
         )}
         {canCancelAsk && wa && (
-          <a className="link-btn center" target="_blank" rel="noreferrer" onClick={() => showToast('سيراجع فريقنا طلب الإلغاء ويرد عليك')}
-            href={whatsappLink(wa, `مرحباً طلوبي، أرغب في إلغاء طلبي رقم ${o.number} (الكود ${o.code ?? '-'}). السبب: `)}>طلب إلغاء الطلب عبر واتساب</a>
+          <a className="link-btn center" target="_blank" rel="noreferrer" onClick={() => showToast('تمام، فريقنا يراجع طلبك ويرد عليك قريب')}
+            href={whatsappLink(wa, `السلام عليكم طلوبي، نبي نلغي طلبي رقم ${o.number} (الكود ${o.code ?? '-'}). السبب: `)}>تبي تلغي الطلب؟ اطلب الإلغاء عبر واتساب</a>
         )}
       </div>
     </div>
@@ -287,23 +288,23 @@ function ProofBox({ o, bank, onSent, actorName }: { o: Order; bank: BankDetails 
       <h2 className="h3"><Icon name="bank" size={20} /> {ps === 'pending_review' ? 'الحوالة قيد المراجعة' : ps === 'rejected' ? 'أعد إرسال إثبات التحويل' : 'أرفق إثبات التحويل'}</h2>
       {ps === 'pending_review' && !open ? (
         <>
-          <p className="muted sm">استلمنا الإثبات وسنؤكد طلبك بعد التحقق من وصول المبلغ.</p>
+          <p className="muted sm">بعتت صورة غلط؟ تقدر تبدّلها قبل ما نخلصو المراجعة.</p>
           <button className="btn btn-outline btn-sm" onClick={() => setOpen(true)}>تعديل الإثبات</button>
         </>
       ) : (
         <div className="stack sm-gap">
-          <p className="muted sm">حوّل المبلغ للحساب التالي ثم أرفق صورة الإيصال. الطلب لا يُعتبر مدفوعاً حتى نتأكد من وصول المبلغ.</p>
+          <p className="muted sm">حوّل المبلغ للحساب هذا، وبعدها أرفق صورة الإيصال. الطلب يتحسب مدفوع لما نتأكد إن المبلغ وصلنا.</p>
           {bank && <BankCard bank={bank} amountText={o.total != null ? formatPrice(o.total) : `${formatPrice(o.subtotal - (o.discount ?? 0))} + التوصيل بعد تحديده`} />}
           <ProofInputs transferRef={ref} onRef={setRef} proof={proof} onProof={setProof} />
           {err && <p className="alert sm">{err}</p>}
           <button className="btn btn-brand btn-block" disabled={busy} onClick={async () => {
-            if (!proof && !o.hasProof) { setErr('أرفق صورة إثبات التحويل'); return; }
+            if (!proof && !o.hasProof) { setErr('نحتاجو صورة الإيصال باش نراجع التحويل'); return; }
             setBusy(true); setErr(null);
             try {
               onSent(await submitPayment(o, ref, proof, { uid: user!.uid, name: actorName }));
-              setOpen(false); setProof(null); showToast('أرسلنا الإثبات للمراجعة ✓');
+              setOpen(false); setProof(null); showToast('وصلنا الإيصال! طلوبي يراجعه توا ✓');
             } catch (x) { setErr(authErrorMessage(x)); } finally { setBusy(false); }
-          }}>{busy ? 'جارٍ الإرسال…' : 'إرسال الإثبات للمراجعة'}</button>
+          }}>{busy ? 'لحظة، نرسلو…' : 'إرسال الإثبات للمراجعة'}</button>
         </div>
       )}
     </section>
@@ -325,12 +326,12 @@ function ReviewBox({ o, index, existing, onSaved }: { o: Order; index: number; e
   return (
     <div className="review-form">
       <Stars value={rating} onPick={setRating} size={24} label={`تقييم ${o.lines[index].name}`} />
-      <textarea rows={2} aria-label="رأيك في المنتج" placeholder="رأيك يساعد غيرك (اختياري)" value={text} onChange={(e) => setText(e.target.value)} maxLength={1000} />
+      <textarea rows={2} aria-label="رأيك في المنتج" placeholder="كيف لقيته؟ رأيك يفيد غيرك (اختياري)" value={text} onChange={(e) => setText(e.target.value)} maxLength={1000} />
       <div className="row2">
         <button className="btn btn-outline btn-sm" onClick={() => setOpen(false)}>إلغاء</button>
         <button className="btn btn-brand btn-sm" disabled={busy} onClick={async () => {
           setBusy(true);
-          try { onSaved(await saveReview(o, index, rating, text, user!)); setOpen(false); showToast('شكراً على تقييمك 🤍'); }
+          try { onSaved(await saveReview(o, index, rating, text, user!)); setOpen(false); showToast('تسلم! تقييمك وصل 🤍'); }
           catch (x) { showToast(authErrorMessage(x)); } finally { setBusy(false); }
         }}>{busy ? '…' : 'حفظ التقييم'}</button>
       </div>
@@ -348,13 +349,14 @@ export function OrderDone() {
   useEffect(() => { if (!o && user) void getOrder(id).then(setO).catch(() => {}); }, [o, user, id]);
   useEffect(() => { if (o?.payment === 'bank') void getBank().then(setBank); }, [o?.payment]);
   const wa = settings.contact.whatsapp || WHATSAPP;
-  const msg = !o ? 'سنتواصل معك لتأكيد الطلب.'
-    : o.payment === 'bank' ? 'خطوة أخيرة: حوّل المبلغ وأرفق صورة الإيصال حتى نراجع الدفع ونؤكد طلبك.'
-      : o.deliveryFee === null ? 'سنتواصل معك لتأكيد الطلب وتحديد سعر التوصيل لمدينتك.' : 'سنتواصل معك لتأكيد الطلب قريباً.';
+  const bankWait = o?.payment === 'bank' && paymentStatusOf(o) !== 'paid';
+  const msg = !o ? 'فريقنا بيتواصل معاك قريب باش يأكد الطلب.'
+    : bankWait ? 'باقي خطوة صغيرة: حوّل المبلغ وأرفق صورة الإيصال، وطلوبي يأكد طلبك أول ما يتأكد من التحويل.'
+      : o.deliveryFee === null ? 'بنتواصل معاك قريب نأكدو الطلب ونحددو سعر التوصيل لمدينتك.' : 'بنتواصل معاك قريب باش نأكدو الطلب، وتقدر تتابعه خطوة بخطوة من «طلباتي».';
   return (
     <div className="page fade done">
-      <img src="./brand/mascot.webp" alt="طلوبي يحتفل بطلبك" className="done-mascot bob" />
-      <h1>تم استلام طلبك!</h1>
+      <Talloubi mood="celebrate" size="lg" say={bankWait ? 'باقي خطوة صغيرة!' : 'يا سلام! 🎉'} alt="طلوبي يحتفل بطلبك" />
+      <h1>وصلنا طلبك!</h1>
       {o && (
         <div className="done-ids">
           <div><small>رقم الطلب</small><strong dir="ltr">#{o.number}</strong></div>
@@ -373,8 +375,19 @@ export function OrderDone() {
       <div className="stack">
         <Link to={`/orders/${id}`} className="btn btn-brand btn-block">تتبّع الطلب</Link>
         {wa && <a className="btn btn-outline btn-block" target="_blank" rel="noreferrer"
-          href={whatsappLink(wa, `مرحباً طلوبي، طلبي رقم ${o?.number ?? id}`)}>تواصل معنا عبر واتساب</a>}
+          href={whatsappLink(wa, `السلام عليكم طلوبي، بخصوص طلبي رقم ${o?.number ?? id}`)}>كلّمنا على واتساب</a>}
       </div>
     </div>
+  );
+}
+
+/** طلوبي يشرح للعميل وين وصل طلبه، بالشخصية المناسبة للمرحلة */
+export function StageCard({ o }: { o: Order }) {
+  const v = stageVoice(o);
+  return (
+    <section className={o.status === 'cancelled' ? 'mood-card' : 'mood-card soft'} aria-live="polite">
+      <Talloubi mood={v.mood} size="sm" />
+      <div><strong>{v.title}</strong><p>{v.text}</p></div>
+    </section>
   );
 }

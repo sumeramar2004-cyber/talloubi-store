@@ -21,6 +21,7 @@ import { Admin } from './pages/Admin';
 import { InfoPage } from './pages/InfoPage';
 import { Favorites } from './pages/Favorites';
 import { Invoice } from './pages/Invoice';
+import { ErrorBoundary, NotFound } from './pages/Oops';
 
 initPwa();
 
@@ -32,6 +33,7 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <StoreProvider>
       <HashRouter>
+        <ErrorBoundary>
         <Routes>
           <Route path="/" element={<Start />} />
           <Route path="/welcome" element={<Welcome />} />
@@ -56,10 +58,11 @@ createRoot(document.getElementById('root')!).render(
             <Route path="/admin" element={<Admin />} />
             <Route path="/page/:key" element={<InfoPage />} />
             <Route path="/favorites" element={<Favorites />} />
+            <Route path="*" element={<NotFound />} />
           </Route>
           <Route path="/invoice/:id" element={<Invoice />} />
-          <Route path="*" element={<Navigate to="/home" replace />} />
         </Routes>
+        </ErrorBoundary>
       </HashRouter>
     </StoreProvider>
   </StrictMode>,

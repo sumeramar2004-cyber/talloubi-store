@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Icon } from '../components/Icon';
+import { Talloubi } from '../components/Talloubi';
 
-const LINES = ['أهلاً وسهلاً!', 'تفضّل، الباب مفتوح', 'جاهز نرتب يومك؟'];
+const LINES = ['أهلاً بيك! 👋', 'الباب مفتوح، تفضّل', 'يلا نرتبو يومك؟'];
 
 export function Welcome() {
   const nav = useNavigate();
@@ -24,12 +25,12 @@ export function Welcome() {
       <img src="./brand/logo.webp" alt="طلوبي TALLOUBI" className="welcome-logo" />
       <div className="welcome-door">
         <span className="bubble" aria-live="polite" key={i}>{LINES[i]}</span>
-        <img src="./brand/mascot.webp" alt="شخصية طلوبي تلوّح مرحّبة" className="welcome-mascot bob" />
+        <Talloubi mood="wave" size="lg" alt="طلوبي يلوّح لك مرحّباً" className="welcome-tl" />
       </div>
-      <h1>أهلاً بك في طلوبي</h1>
-      <p>مستلزمات الدراسة والتنظيم والإكسسوارات التقنية، في مكان واحد.</p>
+      <h1>أهلاً بيك في طلوبي</h1>
+      <p>كل اللي تحتاجه للدراسة والتنظيم والتقنية، في مكان واحد ومرتب.</p>
       <button className="btn btn-white btn-block press" onClick={enter}>
-        ادخل المتجر <Icon name="arrow" />
+        يلا، ادخل المتجر <Icon name="arrow" />
       </button>
     </div>
   );

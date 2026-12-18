@@ -94,10 +94,10 @@ export function isValidPhone(phone: string): boolean {
 
 export function validateDelivery(d: DeliveryInfo): Partial<Record<keyof DeliveryInfo, string>> {
   const e: Partial<Record<keyof DeliveryInfo, string>> = {};
-  if (d.name.trim().length < 3) e.name = 'اكتب الاسم الكامل';
-  if (!isValidPhone(d.phone)) e.phone = 'رقم هاتف غير صحيح (مثال: 0912345678)';
-  if (!d.city.trim()) e.city = 'اختر المدينة';
-  if (d.address.trim().length < 5) e.address = 'اكتب العنوان بالتفصيل';
+  if (d.name.trim().length < 3) e.name = 'اكتب الاسم الكامل للمستلم';
+  if (!isValidPhone(d.phone)) e.phone = 'الرقم هذا مش صحيح، اكتبه هكي: 0912345678';
+  if (!d.city.trim()) e.city = 'اختار المدينة';
+  if (d.address.trim().length < 5) e.address = 'وضّح العنوان شوية باش المندوب يلقاك';
   return e;
 }
 
@@ -215,11 +215,11 @@ export function normalizeCode(s: string): string {
 
 /** قيمة الخصم لكود على مجموع معيّن، أو رسالة خطأ بالعربي. (نفس الحساب في قواعد الأمان) */
 export function couponDiscount(c: Coupon | null, subtotal: number, now = Date.now()): { discount: number; error?: string } {
-  if (!c || !c.active) return { discount: 0, error: 'كود الخصم غير صحيح أو غير مفعّل' };
-  if (c.startAt != null && c.startAt > now) return { discount: 0, error: 'كود الخصم لم يبدأ بعد' };
-  if (c.endAt != null && c.endAt < now) return { discount: 0, error: 'انتهت صلاحية كود الخصم' };
-  if (c.maxUses > 0 && c.uses >= c.maxUses) return { discount: 0, error: 'انتهت استخدامات كود الخصم' };
-  if (subtotal < c.minSubtotal) return { discount: 0, error: `الكود يتطلب طلباً بقيمة ${formatPrice(c.minSubtotal)} على الأقل` };
+  if (!c || !c.active) return { discount: 0, error: 'الكود هذا مش صحيح أو موقوف توا' };
+  if (c.startAt != null && c.startAt > now) return { discount: 0, error: 'الكود هذا مازال ما بداش، جرّبه بعدين' };
+  if (c.endAt != null && c.endAt < now) return { discount: 0, error: 'الكود هذا خلصت مدته' };
+  if (c.maxUses > 0 && c.uses >= c.maxUses) return { discount: 0, error: 'الكود هذا خلصت استخداماته' };
+  if (subtotal < c.minSubtotal) return { discount: 0, error: `الكود يشتغل على طلب من ${formatPrice(c.minSubtotal)} وفوق` };
   const discount = c.type === 'percent' ? Math.round(subtotal * c.value) / 100 : Math.min(c.value, subtotal);
   return { discount };
 }
@@ -449,9 +449,9 @@ export function ratingSummary(reviews: Pick<Review, 'rating'>[]): { avg: number;
 export function validateAddress(a: Omit<Address, 'id'>): Partial<Record<keyof Address, string>> {
   const e: Partial<Record<keyof Address, string>> = {};
   if (a.name.trim().length < 3) e.name = 'اكتب اسم المستلم';
-  if (!isValidPhone(a.phone)) e.phone = 'رقم هاتف غير صحيح (مثال: 0912345678)';
-  if (a.city.trim().length < 2) e.city = 'اختر المدينة';
-  if (a.address.trim().length < 5) e.address = 'اكتب العنوان بالتفصيل';
+  if (!isValidPhone(a.phone)) e.phone = 'الرقم هذا مش صحيح، اكتبه هكي: 0912345678';
+  if (a.city.trim().length < 2) e.city = 'اختار المدينة';
+  if (a.address.trim().length < 5) e.address = 'وضّح العنوان شوية باش المندوب يلقاك';
   return e;
 }
 
@@ -544,12 +544,12 @@ export interface SignupForm { name: string; email: string; password: string; pho
 /** التحقق من حقول إنشاء الحساب — كل الحقول إجبارية. cityId = 'other' تعني «مدينة أخرى» */
 export function validateSignup(f: SignupForm): Partial<Record<keyof SignupForm, string>> {
   const e: Partial<Record<keyof SignupForm, string>> = {};
-  if (f.name.trim().length < 3) e.name = 'اكتب اسمك الكامل (3 أحرف على الأقل)';
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(f.email.trim())) e.email = 'اكتب بريداً إلكترونياً صحيحاً';
-  if (f.password.length < 6) e.password = 'كلمة المرور يجب أن تكون 6 أحرف على الأقل';
+  if (f.name.trim().length < 3) e.name = 'اكتب اسمك الكامل (3 حروف على الأقل)';
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(f.email.trim())) e.email = 'اكتب بريد إلكتروني صحيح، مثلاً name@gmail.com';
+  if (f.password.length < 6) e.password = 'كلمة المرور لازم 6 حروف على الأقل';
   if (!f.phone.trim()) e.phone = 'رقم الهاتف مطلوب';
-  else if (!isValidPhone(f.phone)) e.phone = 'رقم هاتف غير صحيح (مثال: 0912345678)';
-  if (!f.cityId) e.cityId = 'اختر مدينتك';
+  else if (!isValidPhone(f.phone)) e.phone = 'الرقم هذا مش صحيح، اكتبه هكي: 0912345678';
+  if (!f.cityId) e.cityId = 'اختار مدينتك';
   else if (f.cityId === 'other' && f.cityOther.trim().length < 2) e.cityOther = 'اكتب اسم مدينتك';
   return e;
 }
@@ -565,4 +565,45 @@ export function orderPriceIssues(o: Pick<Order, 'lines' | 'subtotal'>, products:
   }
   if (Math.abs(cartSubtotal(o.lines) - o.subtotal) > 0.001) issues.push(`المجموع المسجّل ${formatPrice(o.subtotal)} لا يطابق مجموع الأصناف ${formatPrice(cartSubtotal(o.lines))}`);
   return issues;
+}
+
+/* ------------------------------------------------------------------ */
+/* صوت طلوبي: رسالة الشخصية حسب مرحلة الطلب                            */
+/* ------------------------------------------------------------------ */
+export type Mood =
+  | 'wave' | 'happy' | 'celebrate' | 'shop' | 'search' | 'think' | 'wait' | 'review'
+  | 'prepare' | 'ship' | 'deliver' | 'fix' | 'quiet' | 'love' | 'secure' | 'sorry';
+
+export interface StageVoice { mood: Mood; title: string; text: string }
+
+/** ما يقوله طلوبي للعميل في كل مرحلة من مراحل طلبه */
+export function stageVoice(o: Pick<Order, 'status' | 'payment' | 'paymentStatus' | 'deliveryFee' | 'cancelReason' | 'paymentNote'>): StageVoice {
+  const st = orderStage(o);
+  const cod = o.payment === 'cod';
+  switch (st) {
+    case 'new':
+      return { mood: 'wait', title: 'وصلنا طلبك!', text: o.deliveryFee == null
+        ? 'فريقنا بيتواصل معاك قريب باش يأكد الطلب ويحدد سعر التوصيل لمدينتك.'
+        : 'فريقنا بيتواصل معاك قريب باش يأكد الطلب. ما عليك إلا تستنى مكالمتنا.' };
+    case 'awaiting_proof':
+      return paymentStatusOf(o) === 'rejected'
+        ? { mood: 'fix', title: 'الإيصال يحتاج تعديل بسيط', text: `${o.paymentNote ? `السبب: ${o.paymentNote}. ` : ''}أرسل صورة الإيصال الصحيحة تحت، وطلوبي يراجعها من جديد.` }
+        : { mood: 'wait', title: 'طلبك يستنى إيصال التحويل', text: 'حوّل المبلغ وأرفق صورة الإيصال تحت، والباقي على طلوبي.' };
+    case 'review':
+      return { mood: 'review', title: 'طلوبي يراجع التحويل', text: 'وصلنا الإيصال 👌 أول ما نتأكد إن المبلغ وصل، نأكد طلبك ونبلغك.' };
+    case 'confirmed':
+      return { mood: 'happy', title: 'تأكد طلبك!', text: 'كل شي تمام، وقريب نبدو في تجهيزه.' };
+    case 'preparing':
+      return { mood: 'prepare', title: 'طلوبي يجهّز طلبك', text: 'نرتب منتجاتك ونغلّفها بعناية، شوية وتكون جاهزة.' };
+    case 'ready':
+      return { mood: 'prepare', title: 'طلبك جاهز ومغلّف', text: 'يستنى المندوب، وقريب يطلع لعندك.' };
+    case 'shipping':
+      return { mood: 'ship', title: 'طلبك في الطريق لعندك!', text: cod && paymentStatusOf(o) !== 'paid'
+        ? 'خلّي تليفونك قريب، المندوب بيتصل بيك. جهّز المبلغ للدفع عند الاستلام.'
+        : 'خلّي تليفونك قريب، المندوب بيتصل بيك.' };
+    case 'delivered':
+      return { mood: 'deliver', title: 'وصلك الطلب، بالهنا!', text: 'إن شاء الله يعجبك. قيّم المنتجات تحت وخلّي رأيك يفيد غيرك.' };
+    case 'cancelled':
+      return { mood: 'sorry', title: 'تلغى هذا الطلب', text: `${o.cancelReason ? `السبب: ${o.cancelReason}. ` : ''}لو عندك أي سؤال، كلّمنا على واتساب وطلوبي في الخدمة.` };
+  }
 }

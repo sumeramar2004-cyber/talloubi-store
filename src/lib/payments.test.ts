@@ -53,7 +53,7 @@ describe('إنشاء الحساب', () => {
     expect(Object.keys(e).sort()).toEqual(['cityId', 'email', 'name', 'password', 'phone']);
     expect(e.phone).toBe('رقم الهاتف مطلوب');
   });
-  it('رقم هاتف غير ليبي مرفوض', () => expect(validateSignup({ ...ok, phone: '0812345678' }).phone).toMatch(/غير صحيح/));
+  it('رقم هاتف غير ليبي مرفوض', () => expect(validateSignup({ ...ok, phone: '0812345678' }).phone).toMatch(/مش صحيح/));
   it('«مدينة أخرى» تتطلب كتابة الاسم', () => {
     expect(validateSignup({ ...ok, cityId: 'other' }).cityOther).toBeTruthy();
     expect(validateSignup({ ...ok, cityId: 'other', cityOther: 'غات' })).toEqual({});

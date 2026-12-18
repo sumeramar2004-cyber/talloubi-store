@@ -578,3 +578,114 @@ details[open] > summary::after { transform: rotate(180deg); }
 .audit { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: 13px; }
 .audit li { padding: 8px 0; border-bottom: 1px solid var(--line-2); }
 @media (min-width: 700px) { .perm-grid { grid-template-columns: 1fr 1fr; } .tiles { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); } }
+
+/* ================================================================== */
+/* المرحلة الخامسة: شخصية طلوبي حسب الموقف                             */
+/* الصورة الأصلية ثابتة؛ الحركة والأداة والفقاعة فقط تتغيّر              */
+/* ================================================================== */
+.tl { position: relative; display: inline-flex; flex-direction: column; align-items: center; flex: none; }
+.tl-xs { --tl-w: 52px; } .tl-sm { --tl-w: 82px; } .tl-md { --tl-w: 124px; } .tl-lg { --tl-w: 156px; }
+.tl-stage { position: relative; display: block; width: var(--tl-w); }
+.tl .tl-img { display: block; width: 100%; height: auto; margin: 0; transform-origin: 50% 100%; user-select: none; -webkit-user-drag: none; animation: tl-bob 3.2s ease-in-out infinite; }
+.tl-prop { position: absolute; z-index: 2; bottom: 4%; inset-inline-start: -8%; width: 40%; aspect-ratio: 1; border-radius: 50%; background: #fff; color: var(--brand);
+  border: 2px solid var(--brand); display: grid; place-items: center; box-shadow: 0 4px 10px rgba(94,14,26,.18); }
+.tl-xs .tl-prop { border-width: 1.5px; inset-inline-start: -14%; width: 46%; }
+.tl-say { position: relative; z-index: 3; margin-bottom: 8px; background: var(--ink); color: #fff; font-size: 13px; font-weight: 700; line-height: 1.4;
+  padding: 6px 12px; border-radius: 14px; white-space: nowrap; animation: tl-say .45s .15s both; }
+.tl-say::after { content: ''; position: absolute; bottom: -4px; left: 50%; width: 9px; height: 9px; background: inherit; border-radius: 2px; transform: translateX(-50%) rotate(45deg); }
+@keyframes tl-say { from { opacity: 0; transform: translateY(6px) scale(.9); } }
+
+/* حركة الجسم حسب المزاج (إزاحة ودوران فقط، بلا تمطيط يغيّر ملامح الشخصية) */
+@keyframes tl-bob { 50% { transform: translateY(-7px); } }
+@keyframes tl-wave { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-4deg); } 50% { transform: translateY(-6px); } 75% { transform: rotate(3deg); } }
+@keyframes tl-hop { 0%, 60%, 100% { transform: translateY(0); } 30% { transform: translateY(-12px); } }
+@keyframes tl-jump { 0%, 100% { transform: translateY(0) rotate(0); } 25% { transform: translateY(-22px) rotate(-6deg); } 50% { transform: translateY(0) rotate(0); } 70% { transform: translateY(-10px) rotate(5deg); } 85% { transform: translateY(0); } }
+@keyframes tl-sway { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(4deg); } }
+@keyframes tl-lean { 0%, 100% { transform: rotate(-6deg) translateY(0); } 50% { transform: rotate(-2deg) translateY(-4px); } }
+@keyframes tl-shake { 0%, 70%, 100% { transform: rotate(0); } 75% { transform: rotate(-3deg); } 80% { transform: rotate(3deg); } 85% { transform: rotate(-2deg); } 90% { transform: rotate(2deg); } }
+@keyframes tl-ride { 0%, 100% { transform: translateY(0) rotate(-1deg); } 50% { transform: translateY(-4px) rotate(1deg); } }
+.tl-wave .tl-img { animation: tl-wave 2.8s ease-in-out infinite; }
+.tl-happy .tl-img, .tl-deliver .tl-img, .tl-prepare .tl-img { animation: tl-hop 2.2s ease-in-out infinite; }
+.tl-celebrate .tl-img { animation: tl-jump 1.8s ease-in-out infinite; }
+.tl-shop .tl-img { animation: tl-sway 2.6s ease-in-out infinite; }
+.tl-search .tl-img, .tl-think .tl-img { animation: tl-lean 3.6s ease-in-out infinite; }
+.tl-wait .tl-img, .tl-quiet .tl-img, .tl-secure .tl-img, .tl-review .tl-img { animation: tl-bob 3.8s ease-in-out infinite; }
+.tl-fix .tl-img { animation: tl-shake 3s ease-in-out infinite; }
+.tl-ship .tl-img { animation: tl-ride 1s ease-in-out infinite; }
+.tl-sorry .tl-img { animation: none; transform: rotate(-4deg); }
+
+/* حركة الأداة */
+@keyframes tl-flip { 0%, 40% { transform: rotate(0); } 50%, 90% { transform: rotate(180deg); } 100% { transform: rotate(360deg); } }
+@keyframes tl-circle { 0% { transform: translate(0, 0); } 25% { transform: translate(2px, -2px); } 50% { transform: translate(0, -4px); } 75% { transform: translate(-2px, -2px); } }
+@keyframes tl-wrench { 0%, 100% { transform: rotate(-25deg); } 50% { transform: rotate(25deg); } }
+@keyframes tl-ring { 0%, 70%, 100% { transform: rotate(0); } 76% { transform: rotate(16deg); } 84% { transform: rotate(-14deg); } 92% { transform: rotate(8deg); } }
+@keyframes tl-pop { 0%, 100% { transform: translateY(0); } 40% { transform: translateY(-5px); } }
+@keyframes tl-drive { 0%, 100% { transform: translateX(-3px); } 50% { transform: translateX(3px); } }
+@keyframes tl-pulse { 50% { transform: scale(1.12); } }
+.tl-wait .tl-prop svg { animation: tl-flip 3s ease-in-out infinite; }
+.tl-search .tl-prop svg, .tl-review .tl-prop svg { animation: tl-circle 1.6s linear infinite; }
+.tl-fix .tl-prop svg { animation: tl-wrench 1.2s ease-in-out infinite; transform-origin: 70% 30%; }
+.tl-quiet .tl-prop svg { animation: tl-ring 4s ease-in-out infinite; transform-origin: 50% 10%; }
+.tl-prepare .tl-prop, .tl-shop .tl-prop { animation: tl-pop 2.2s ease-in-out infinite; }
+.tl-ship .tl-prop svg { animation: tl-drive .8s ease-in-out infinite; }
+.tl-secure .tl-prop, .tl-love .tl-prop, .tl-happy .tl-prop { animation: tl-pulse 2.4s ease-in-out infinite; }
+.tl-happy .tl-prop, .tl-deliver .tl-prop { background: var(--ok-bg); color: var(--ok); border-color: var(--ok); }
+.tl-sorry .tl-prop { background: var(--cream); }
+
+/* المؤثرات: الحالة الافتراضية هي الشكل النهائي، فتبقى ظاهرة عند إيقاف الحركة */
+.tl-fx { position: absolute; inset: 0; pointer-events: none; }
+.tl-fx.confetti i { position: absolute; top: 22%; left: 50%; width: 7px; height: 11px; border-radius: 2px; background: var(--brand);
+  transform: translate(var(--x), var(--y)) rotate(var(--r)); animation: tl-confetti 1.8s ease-out infinite; animation-delay: var(--d); }
+.tl-fx.confetti i:nth-child(1) { --x: -70px; --y: -40px; --r: 30deg; --d: 0s; }
+.tl-fx.confetti i:nth-child(2) { --x: 64px; --y: -48px; --r: -20deg; --d: .1s; background: #E9A3AF; }
+.tl-fx.confetti i:nth-child(3) { --x: -48px; --y: -78px; --r: 60deg; --d: .2s; background: var(--ink); }
+.tl-fx.confetti i:nth-child(4) { --x: 44px; --y: -84px; --r: -45deg; --d: .05s; background: #C9A27E; }
+.tl-fx.confetti i:nth-child(5) { --x: -86px; --y: 6px; --r: 80deg; --d: .15s; background: #E9A3AF; }
+.tl-fx.confetti i:nth-child(6) { --x: 82px; --y: 0; --r: 15deg; --d: .25s; }
+.tl-fx.confetti i:nth-child(7) { --x: -20px; --y: -96px; --r: -70deg; --d: .3s; background: #C9A27E; }
+.tl-fx.confetti i:nth-child(8) { --x: 18px; --y: -66px; --r: 40deg; --d: .12s; background: var(--ink); }
+.tl-fx.confetti i:nth-child(9) { --x: -96px; --y: -66px; --r: 10deg; --d: .22s; }
+.tl-fx.confetti i:nth-child(10) { --x: 96px; --y: -70px; --r: -60deg; --d: .08s; background: #E9A3AF; }
+@keyframes tl-confetti { 0% { transform: translate(0, 0) rotate(0); opacity: 0; } 15% { opacity: 1; } 70% { opacity: 1; } 100% { transform: translate(var(--x), calc(var(--y) + 40px)) rotate(calc(var(--r) * 4)); opacity: 0; } }
+.tl-fx.hearts i, .tl-fx.sparks i { position: absolute; color: var(--brand); line-height: 0; }
+.tl-fx.hearts svg { fill: currentColor; }
+.tl-fx.hearts i:nth-child(1) { top: 8%; inset-inline-end: -6%; animation: tl-float 3s ease-in infinite; }
+.tl-fx.hearts i:nth-child(2) { top: 26%; inset-inline-end: -18%; animation: tl-float 3s 1s ease-in infinite; color: #E9A3AF; }
+.tl-fx.hearts i:nth-child(3) { top: 0; inset-inline-start: 2%; animation: tl-float 3s 2s ease-in infinite; }
+@keyframes tl-float { 0% { transform: translateY(14px) scale(.6); opacity: 0; } 30% { opacity: 1; } 100% { transform: translateY(-22px) scale(1); opacity: 0; } }
+.tl-fx.sparks svg { fill: currentColor; stroke: none; }
+.tl-fx.sparks i:nth-child(1) { top: 4%; inset-inline-end: -4%; animation: tl-twinkle 2s ease-in-out infinite; }
+.tl-fx.sparks i:nth-child(2) { top: 30%; inset-inline-end: -16%; animation: tl-twinkle 2s .7s ease-in-out infinite; color: #C9A27E; }
+.tl-fx.sparks i:nth-child(3) { top: 12%; inset-inline-start: -4%; animation: tl-twinkle 2s 1.3s ease-in-out infinite; }
+@keyframes tl-twinkle { 0%, 100% { transform: scale(.4); opacity: .3; } 50% { transform: scale(1.1); opacity: 1; } }
+.tl-fx.dots { inset: auto; top: -4%; inset-inline-end: -16%; display: flex; gap: 4px; padding: 6px 9px; border-radius: 14px; background: #fff; border: 1.5px solid var(--line); box-shadow: 0 4px 10px rgba(0,0,0,.06); }
+.tl-fx.dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--brand); animation: tl-dot 1.4s ease-in-out infinite; }
+.tl-fx.dots i:nth-child(2) { animation-delay: .2s; } .tl-fx.dots i:nth-child(3) { animation-delay: .4s; }
+@keyframes tl-dot { 0%, 100% { opacity: .3; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-3px); } }
+.tl-fx.road { inset: auto -14% -6px; height: 3px; border-radius: 3px; background: repeating-linear-gradient(90deg, var(--line) 0 10px, transparent 10px 18px); background-size: 36px 3px; animation: tl-road .6s linear infinite; }
+@keyframes tl-road { to { background-position: -36px 0; } }
+.tl-xs .tl-fx.confetti i { width: 4px; height: 6px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .tl, .tl *, .tl *::after { animation: none !important; }
+  .tl-fx.hearts i, .tl-fx.sparks i { opacity: 1; }
+}
+
+/* بطاقة طلوبي: الشخصية + رسالة الموقف */
+.mood-card { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: var(--r-md); background: var(--cream); }
+.mood-card > div { flex: 1; min-width: 0; }
+.mood-card strong { display: block; font-size: 15px; line-height: 1.5; }
+.mood-card p { margin: 2px 0 0; font-size: 13px; color: var(--ink-2); }
+.mood-card .btn { margin-top: 8px; }
+.mood-card.brand { background: var(--brand); color: #fff; } .mood-card.brand p { color: #F6DDE1; }
+.mood-card.soft { background: var(--brand-soft); }
+.empty .tl { margin-bottom: 4px; }
+.done .tl { margin: 4px auto 0; }
+.auth-card .tl { margin: 0 auto; }
+.promo .tl { position: absolute; left: 6px; bottom: -30px; }
+.pre-hero .tl, .help-hero .tl, .tip .tl { flex: none; }
+.err-page { min-height: 70dvh; display: grid; place-items: center; }
+.welcome-door .tl { width: 72%; margin-bottom: 10px; } .welcome-door .tl-stage { width: 100%; }
+.welcome-door .tl-prop { display: none; }
+.promo .tl { --tl-w: 108px; }
+.mood-card h2 { margin: 0; font-size: 15px; line-height: 1.5; }

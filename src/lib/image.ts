@@ -12,7 +12,7 @@ function loadImage(file: File): Promise<HTMLImageElement> {
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
-    img.onerror = () => { URL.revokeObjectURL(url); reject(new ImageError('تعذّر قراءة الصورة. جرّب صورة بصيغة JPG أو PNG.')); };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new ImageError('ما قدرناش نفتحو الصورة. جرّب صورة JPG أو PNG.')); };
     img.src = url;
   });
 }
@@ -22,9 +22,9 @@ export const dataUrlBytes = (s: string) => s.length;
 
 export async function compressImage(file: File, { maxDim = 1400, maxBytes = 700_000 } = {}): Promise<string> {
   if (!file.type.startsWith('image/') || (file.type && !ACCEPTED.includes(file.type) && file.type !== 'image/jpg')) {
-    throw new ImageError('اختر ملف صورة (JPG أو PNG أو WebP)');
+    throw new ImageError('الملف هذا مش صورة. اختار صورة JPG أو PNG أو WebP.');
   }
-  if (file.size > 20 * 1024 * 1024) throw new ImageError('الصورة كبيرة جداً (الحد 20MB)');
+  if (file.size > 20 * 1024 * 1024) throw new ImageError('الصورة كبيرة هلبا (الحد 20MB). جرّب لقطة شاشة أصغر.');
   const img = await loadImage(file);
   let dim = maxDim;
   for (let attempt = 0; attempt < 6; attempt++) {
@@ -34,7 +34,7 @@ export async function compressImage(file: File, { maxDim = 1400, maxBytes = 700_
     const canvas = document.createElement('canvas');
     canvas.width = w; canvas.height = h;
     const ctx = canvas.getContext('2d');
-    if (!ctx) throw new ImageError('المتصفح لا يدعم معالجة الصور');
+    if (!ctx) throw new ImageError('المتصفح هذا ما يدعمش الصور. جرّب Safari أو Chrome.');
     ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h);
     ctx.drawImage(img, 0, 0, w, h);
     for (const q of [0.82, 0.7, 0.58, 0.45]) {
@@ -45,5 +45,5 @@ export async function compressImage(file: File, { maxDim = 1400, maxBytes = 700_
     }
     dim = Math.round(dim * 0.75);
   }
-  throw new ImageError('تعذّر ضغط الصورة لحجم مناسب، جرّب صورة أصغر');
+  throw new ImageError('الصورة ثقيلة شوية، جرّب صورة أصغر.');
 }

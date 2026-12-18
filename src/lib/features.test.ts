@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  stageVoice,
   can, canReview, complementProducts, couponDiscount, customerStatus, filterOrders, financeReport, invoiceAvailable, makeEvent, makeOrderCode,
   normalizeCode, orderStage, orderTotal, paymentLabel, permsOf, ratingSummary, salesStats, searchCities, similarProducts, stageCounts, validateAddress,
 } from './logic';
@@ -29,11 +30,11 @@ describe('أكواد الخصم', () => {
   });
   it('يرفض الكود غير المفعّل أو المنتهي أو المستنفد أو تحت الحد الأدنى', () => {
     expect(couponDiscount(null, 50, NOW).error).toBeTruthy();
-    expect(couponDiscount(coupon({ active: false }), 50, NOW).error).toMatch('غير مفعّل');
-    expect(couponDiscount(coupon({ startAt: NOW + 1000 }), 50, NOW).error).toMatch('لم يبدأ');
-    expect(couponDiscount(coupon({ endAt: NOW - 1000 }), 50, NOW).error).toMatch('انتهت صلاحية');
+    expect(couponDiscount(coupon({ active: false }), 50, NOW).error).toMatch('موقوف');
+    expect(couponDiscount(coupon({ startAt: NOW + 1000 }), 50, NOW).error).toMatch('ما بداش');
+    expect(couponDiscount(coupon({ endAt: NOW - 1000 }), 50, NOW).error).toMatch('خلصت مدته');
     expect(couponDiscount(coupon({ maxUses: 3, uses: 3 }), 50, NOW).error).toMatch('استخدامات');
-    expect(couponDiscount(coupon({ minSubtotal: 100 }), 50, NOW).error).toMatch('على الأقل');
+    expect(couponDiscount(coupon({ minSubtotal: 100 }), 50, NOW).error).toMatch('وفوق');
     expect(couponDiscount(coupon({ maxUses: 3, uses: 2 }), 50, NOW).error).toBeUndefined();
   });
   it('الإجمالي يطرح الخصم ويبقى null بدون سعر توصيل', () => {
@@ -192,5 +193,33 @@ describe('التقرير المالي', () => {
       order({ status: 'delivered', subtotal: 70, createdAt: NOW + 10 * 86400000 }),
     ], null, NOW + 86400000);
     expect(r).toMatchObject({ orders: 5, newOrders: 2, completed: 1, cancelled: 1, sales: 262, delivery: 30, discounts: 8, cashCollected: 110, transfersConfirmed: 87, transfersPending: 45 });
+  });
+});
+
+describe('صوت طلوبي في مراحل الطلب', () => {
+  const stages: Partial<Order>[] = [
+    { status: 'new' }, { payment: 'bank', paymentStatus: 'unpaid' }, { payment: 'bank', paymentStatus: 'pending_review' },
+    { status: 'confirmed' }, { status: 'preparing' }, { status: 'ready' }, { status: 'shipping' }, { status: 'delivered' }, { status: 'cancelled' },
+  ];
+  it('لكل مرحلة عنوان ونص ومزاج', () => {
+    for (const x of stages) { const v = stageVoice(order(x)); expect(v.title).toBeTruthy(); expect(v.text).toBeTruthy(); expect(v.mood).toBeTruthy(); }
+  });
+  it('الشخصية تتغيّر حسب الموقف ولا تتكرر في كل المراحل', () => {
+    expect(new Set(stages.map((x) => stageVoice(order(x)).mood)).size).toBeGreaterThanOrEqual(7);
+    expect(stageVoice(order({ status: 'shipping' })).mood).toBe('ship');
+    expect(stageVoice(order({ status: 'preparing' })).mood).toBe('prepare');
+    expect(stageVoice(order({ payment: 'bank', paymentStatus: 'pending_review' })).mood).toBe('review');
+  });
+  it('رفض الإيصال يظهر السبب بمزاج «يصلّح»', () => {
+    const v = stageVoice(order({ payment: 'bank', paymentStatus: 'rejected', paymentNote: 'الصورة غير واضحة' }));
+    expect(v.mood).toBe('fix'); expect(v.text).toContain('الصورة غير واضحة');
+  });
+  it('الإلغاء يظهر السبب، والشحن بالدفع عند الاستلام يذكّر بالمبلغ', () => {
+    expect(stageVoice(order({ status: 'cancelled', cancelReason: 'طلب العميل' })).text).toContain('طلب العميل');
+    expect(stageVoice(order({ status: 'shipping' })).text).toContain('المبلغ');
+    expect(stageVoice(order({ status: 'shipping', payment: 'bank', paymentStatus: 'paid' })).text).not.toContain('المبلغ');
+  });
+  it('مدينة بلا سعر توصيل: نذكر تحديد السعر', () => {
+    expect(stageVoice(order({ deliveryFee: null })).text).toContain('سعر التوصيل');
   });
 });

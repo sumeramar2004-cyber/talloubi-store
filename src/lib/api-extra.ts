@@ -96,13 +96,13 @@ export async function myReviews(uid: string): Promise<Review[]> {
 }
 
 export async function saveReview(o: Order, lineIndex: number, rating: number, text: string, user: UserProfile): Promise<Review> {
-  if (o.status !== 'delivered') throw new Error('التقييم متاح بعد استلام الطلب فقط');
+  if (o.status !== 'delivered') throw new Error('التقييم يتفتح أول ما تستلم طلبك');
   const line = o.lines[lineIndex];
-  if (!line) throw new Error('المنتج غير موجود في الطلب');
+  if (!line) throw new Error('المنتج هذا مش في الطلب');
   const r = Math.max(1, Math.min(5, Math.round(rating)));
   const id = reviewId(o.id, lineIndex);
   const data: Omit<Review, 'id'> = {
-    uid: user.uid, name: (user.name || 'عميل').slice(0, 80), orderId: o.id, productId: line.productId, rating: r, text: text.trim().slice(0, 1000), createdAt: Date.now(),
+    uid: user.uid, name: (user.name || 'عميل طلوبي').slice(0, 80), orderId: o.id, productId: line.productId, rating: r, text: text.trim().slice(0, 1000), createdAt: Date.now(),
   };
   if (!db) { const d = pdb(); d.reviews = [...d.reviews.filter((x) => x.id !== id), { id, ...data }]; psave(d); return { id, ...data }; }
   await setDoc(doc(db, 'reviews', id), data);

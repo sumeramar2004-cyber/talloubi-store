@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { Icon } from '../components/Icon';
 import { Img } from '../components/Img';
+import { Talloubi } from '../components/Talloubi';
+import { EmptyState } from '../components/ProductCard';
 import { CityPicker, initialCity, resolveCity } from '../components/CityPicker';
 import { authErrorMessage, CheckoutChanged, getBank, getCoupon, listProducts, newOrderId, placeOrder, saveAddresses, StockError } from '../lib/api';
 import {
@@ -69,7 +71,7 @@ export function Checkout() {
   if (!user) return <Navigate to="/login?next=/checkout&reason=checkout" replace />;
   if (!cart.length && !placed.current) return <Navigate to="/orders" replace />;
   if (user.banned) {
-    return <div className="page"><p className="alert">حسابك موقوف عن إرسال الطلبات حالياً. تواصل معنا عبر واتساب للمساعدة.</p></div>;
+    return <div className="page"><EmptyState mood="sorry" title="حسابك موقوف مؤقتاً عن الطلبات" text="ما تقلقش، كلّمنا على واتساب ونعاونوك نحلّوها." /></div>;
   }
 
   const city = f.cityId && f.cityId !== 'other' ? cities.find((c) => c.id === f.cityId && c.active) : undefined;
@@ -81,7 +83,7 @@ export function Checkout() {
   const totalText = total != null ? formatPrice(total) : `${formatPrice(subtotal - discount)} + التوصيل`;
   const applyCode = async () => {
     const code = normalizeCode(codeInput);
-    if (!code) { setCodeMsg('اكتب كود الخصم'); return; }
+    if (!code) { setCodeMsg('اكتب الكود الأول'); return; }
     setCodeBusy(true); setCodeMsg(null);
     const c = await getCoupon(code);
     const res = couponDiscount(c, subtotal);
@@ -94,20 +96,20 @@ export function Checkout() {
 
   const validate = () => {
     const e: Record<string, string> = {};
-    if (f.name.trim().length < 3) e.name = 'اكتب الاسم الكامل';
-    if (!isValidPhone(f.phone)) e.phone = 'رقم هاتف غير صحيح (مثال: 0912345678)';
-    if (f.phone2.trim() && !isValidPhone(f.phone2)) e.phone2 = 'رقم إضافي غير صحيح';
-    if (!f.cityId) e.city = 'اختر المدينة';
+    if (f.name.trim().length < 3) e.name = 'اكتب الاسم الكامل للمستلم';
+    if (!isValidPhone(f.phone)) e.phone = 'الرقم هذا مش صحيح، اكتبه هكي: 0912345678';
+    if (f.phone2.trim() && !isValidPhone(f.phone2)) e.phone2 = 'الرقم الإضافي مش صحيح';
+    if (!f.cityId) e.city = 'اختار المدينة باش نحسبو التوصيل';
     else if (isOther && f.other.trim().length < 2) e.other = 'اكتب اسم مدينتك';
-    if (f.address.trim().length < 5) e.address = 'اكتب العنوان بالتفصيل';
-    if (!payment) e.payment = 'اختر طريقة الدفع';
+    if (f.address.trim().length < 5) e.address = 'وضّح العنوان شوية باش المندوب يلقاك';
+    if (!payment) e.payment = 'اختار كيف تبي تدفع';
     return e;
   };
 
   const toReview = (e: React.FormEvent) => {
     e.preventDefault();
     const errs = validate(); setErrors(errs);
-    if (Object.keys(errs).length) { setFail('راجع الحقول المطلوبة'); return; }
+    if (Object.keys(errs).length) { setFail('في حاجات ناقصة، شوف الملاحظات باللون الأحمر'); return; }
     setFail(null); setStep('review');
   };
 
@@ -137,7 +139,7 @@ export function Checkout() {
         const fresh = await listProducts().catch(() => []);
         void reloadCatalog();
         for (const l of cart) { const p = fresh.find((x) => x.id === l.productId); if (p && p.price !== l.price) updateLine(l.productId, l.variantId, { price: p.price }); }
-        if (coupon) { setCoupon(null); setCodeMsg('أعد تطبيق كود الخصم'); }
+        if (coupon) { setCoupon(null); setCodeMsg('طبّق الكود مرة ثانية'); }
         setFail(err.message);
       } else setFail(err instanceof StockError ? err.message : authErrorMessage(err));
     } finally { setBusy(false); }
@@ -147,8 +149,7 @@ export function Checkout() {
     return (
       <div className="page fade form">
         <div className="steps" aria-hidden="true"><span className="on" /><span className="on" /><span className="on" /></div>
-        <h2>الملخص النهائي</h2>
-        <p className="muted sm">راجع طلبك قبل التأكيد.</p>
+        <div className="mood-card soft"><Talloubi mood="think" size="xs" /><div><h2>نظرة أخيرة قبل ما نرسلوه</h2><p>راجع منتجاتك وبياناتك، ولو كل شي تمام اضغط تأكيد.</p></div></div>
         <div className="a-card pad">
           <ul className="lines compact">
             {cart.map((l) => (
@@ -165,19 +166,19 @@ export function Checkout() {
           <div className="kv"><span>العنوان</span><span>{city?.name ?? f.other} — {f.address}</span></div>
           {f.notes && <div className="kv"><span>ملاحظات</span><span>{f.notes}</span></div>}
           <div className="kv"><span>الدفع</span><span>{payment ? PAYMENT_LABEL[payment] : ''}</span></div>
-          <button type="button" className="link-btn sm" onClick={() => setStep('details')}>تعديل البيانات</button>
+          <button type="button" className="link-btn sm" onClick={() => setStep('details')}>نبي نعدّل البيانات</button>
         </div>
-        {payment === 'bank' && <p className="note sm">بعد التأكيد ستظهر لك بيانات الحساب المصرفي، وتُرفق صورة إثبات التحويل. لا يُعتبر الطلب مدفوعاً حتى نتأكد من وصول المبلغ.</p>}
+        {payment === 'bank' && <p className="note sm">بعد ما تأكد تبانلك بيانات الحساب، حوّل وأرفق صورة الإيصال. الطلب يتحسب مدفوع لما نتأكد إن المبلغ وصلنا.</p>}
         <div className="summary">
           <div><span>المنتجات</span><span>{formatPrice(subtotal)}</span></div>
           {discount > 0 && <div className="discount"><span>الخصم ({coupon!.code})</span><span>− {formatPrice(discount)}</span></div>}
-          <div><span>التوصيل</span><span>{fee != null ? formatPrice(fee) : 'يُحدَّد بعد التواصل'}</span></div>
+          <div><span>التوصيل</span><span>{fee != null ? formatPrice(fee) : 'نحدده معاك بالتليفون'}</span></div>
           <div className="total"><span>الإجمالي</span><strong>{totalText}</strong></div>
         </div>
         {fail && <p className="alert" role="alert">{fail}</p>}
         <div className="action-bar">
           <button type="button" className="btn btn-brand grow press" disabled={busy} onClick={() => void confirm()}>
-            {busy ? 'جارٍ إرسال الطلب…' : `تأكيد الطلب · ${totalText}`}
+            {busy ? 'لحظة، نرسلو طلبك…' : `تأكيد الطلب · ${totalText}`}
           </button>
         </div>
       </div>
@@ -188,7 +189,7 @@ export function Checkout() {
     <form className="page fade form" onSubmit={toReview} noValidate>
       <div className="steps" aria-hidden="true"><span className="on" /><span className="on" /><span /></div>
 
-      <h2>عنوان التوصيل</h2>
+      <h2>وين نوصّلوه؟</h2>
       {addresses.length > 0 && (
         <div className="addr-pick" role="radiogroup" aria-label="العناوين المحفوظة">
           {addresses.map((a) => (
@@ -200,7 +201,7 @@ export function Checkout() {
           ))}
           <button type="button" role="radio" aria-checked={addrId === ''} className={addrId === '' ? 'addr on' : 'addr'}
             onClick={() => { setAddrId(''); setF({ ...f, address: '', notes: '' }); }}>
-            <span className="radio" /><span><strong>عنوان جديد</strong><small>أدخل عنواناً آخر</small></span>
+            <span className="radio" /><span><strong>عنوان جديد</strong><small>توصيل لمكان ثاني</small></span>
           </button>
         </div>
       )}
@@ -214,26 +215,26 @@ export function Checkout() {
       {city && <p className="fee-line"><Icon name="truck" size={18} /> سعر التوصيل إلى {city.name}: <strong>{formatPrice(city.fee)}</strong></p>}
       {isOther && (
         <div className="note other-city">
-          <p>سعر التوصيل لهذه المدينة غير محدد في القائمة. تقدر تسأل عنه عبر واتساب، أو تكمل طلبك ونتواصل معك لتأكيد السعر قبل الشحن.</p>
+          <p>مدينتك مش في القائمة؟ عادي! اسألنا على سعر التوصيل في واتساب، أو كمّل طلبك ونتصلو بيك نأكدو السعر قبل الشحن.</p>
           {wa && <a className="btn btn-outline btn-sm" target="_blank" rel="noreferrer"
-            href={whatsappLink(wa, `مرحباً طلوبي، كم سعر التوصيل إلى ${f.other.trim() || 'مدينتي'}؟`)}><Icon name="whatsapp" size={18} /> اسأل عن سعر التوصيل</a>}
+            href={whatsappLink(wa, `السلام عليكم طلوبي، قداش التوصيل لـ${f.other.trim() || 'مدينتي'}؟`)}><Icon name="whatsapp" size={18} /> اسأل عن سعر التوصيل</a>}
         </div>
       )}
       <Field label="العنوان بالتفصيل" error={errors.address}><input autoComplete="street-address" placeholder="المنطقة، الشارع، أقرب معلم" value={f.address} onChange={set('address')} /></Field>
       <Field label="ملاحظات (اختياري)"><textarea rows={2} value={f.notes} onChange={set('notes')} /></Field>
       {!addrId && addresses.length < 10 && (
-        <label className="switch-row sm"><span>احفظ هذا العنوان في حسابي</span><input type="checkbox" checked={saveAddr} onChange={(e) => setSaveAddr(e.target.checked)} /></label>
+        <label className="switch-row sm"><span>احفظ العنوان للمرة الجاية</span><input type="checkbox" checked={saveAddr} onChange={(e) => setSaveAddr(e.target.checked)} /></label>
       )}
 
-      <h2>طريقة الدفع</h2>
+      <h2>كيف تبي تدفع؟</h2>
       {!bankLoaded ? <div className="skel" /> : methods.length === 0 ? (
-        <p className="alert">لا توجد طريقة دفع متاحة حالياً. تواصل معنا لإتمام طلبك.</p>
+        <p className="alert">طرق الدفع مقفلة مؤقتاً. كلّمنا على واتساب ونكمّلو طلبك مع بعض.</p>
       ) : (
         <div className="stack sm-gap" role="radiogroup" aria-label="طريقة الدفع">
           {methods.map((m) => (
             <button type="button" key={m} role="radio" aria-checked={payment === m} className={payment === m ? 'pay on' : 'pay'} onClick={() => setPayment(m)}>
               <span className="radio" />
-              <span><strong>{PAYMENT_LABEL[m]}</strong><small>{m === 'cod' ? 'ادفع نقداً عند استلام طلبك' : 'حوّل المبلغ بعد تأكيد الطلب ثم أرفق صورة الإيصال'}</small></span>
+              <span><strong>{PAYMENT_LABEL[m]}</strong><small>{m === 'cod' ? 'ادفع كاش لما يوصلك الطلب' : 'حوّل بعد التأكيد، وأرفق صورة الإيصال'}</small></span>
               <Icon name={m === 'cod' ? 'cash' : 'bank'} />
             </button>
           ))}
@@ -241,13 +242,13 @@ export function Checkout() {
       )}
       {errors.payment && <small className="err">{errors.payment}</small>}
 
-      <h2>كود الخصم</h2>
+      <h2>عندك كود خصم؟</h2>
       {coupon && !cd.error ? (
-        <div className="coupon-on"><Icon name="tag" size={18} /> <span>الكود <strong dir="ltr">{coupon.code}</strong> · خصم {formatPrice(discount)}</span>
+        <div className="coupon-on"><Icon name="tag" size={18} /> <span>الكود <strong dir="ltr">{coupon.code}</strong> وفّرلك {formatPrice(discount)} 🎉</span>
           <button type="button" className="link-btn" onClick={() => { setCoupon(null); setCodeInput(''); }}>إزالة</button></div>
       ) : (
         <div className="coupon-row">
-          <input dir="ltr" aria-label="كود الخصم" placeholder="اكتب الكود إن وجد" value={codeInput} onChange={(e) => setCodeInput(e.target.value)}
+          <input dir="ltr" aria-label="كود الخصم" placeholder="اكتب الكود هنا" value={codeInput} onChange={(e) => setCodeInput(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void applyCode(); } }} />
           <button type="button" className="btn btn-outline btn-sm" disabled={codeBusy} onClick={() => void applyCode()}>{codeBusy ? '…' : 'تطبيق'}</button>
         </div>
@@ -257,17 +258,17 @@ export function Checkout() {
       <div className="summary">
         <div><span>المنتجات ({cart.reduce((s, l) => s + l.qty, 0)})</span><span>{formatPrice(subtotal)}</span></div>
         {discount > 0 && <div className="discount"><span>الخصم ({coupon!.code})</span><span>− {formatPrice(discount)}</span></div>}
-        <div><span>التوصيل</span><span>{fee != null ? formatPrice(fee) : isOther ? 'يُحدَّد بعد التواصل' : 'اختر المدينة'}</span></div>
+        <div><span>التوصيل</span><span>{fee != null ? formatPrice(fee) : isOther ? 'نحدده معاك بالتليفون' : 'اختار المدينة'}</span></div>
         <div className="total"><span>الإجمالي</span><strong>{totalText}</strong></div>
-        <Link to="/orders?tab=cart" className="link-btn sm">تعديل المنتجات والكميات</Link>
+        <Link to="/orders?tab=cart" className="link-btn sm">نبي نعدّل المنتجات أو الكميات</Link>
       </div>
 
-      {suggest.length > 0 && <Suggestions title="قد تحتاج أيضاً" list={suggest} />}
+      {suggest.length > 0 && <Suggestions title="يمكن تحتاج زادة" list={suggest} />}
 
       {fail && <p className="alert" role="alert">{fail}</p>}
 
       <div className="action-bar">
-        <button type="submit" className="btn btn-brand grow press" disabled={methods.length === 0}>متابعة للملخص النهائي</button>
+        <button type="submit" className="btn btn-brand grow press" disabled={methods.length === 0}>التالي: مراجعة الطلب</button>
       </div>
     </form>
   );
