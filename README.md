@@ -26,7 +26,8 @@ npm install
 npm run dev        # معاينة محلية على http://localhost:5173
 npm run typecheck  # TypeScript
 npm test           # اختبارات الوحدة
-npm run build      # بناء الإنتاج في dist/
+npm run build      # بناء الإنتاج في dist/ (يستخدم .env.production)
+npm run test:rules # اختبار قواعد الأمان على محاكي Firebase المحلي (يحتاج Java 25+)
 ```
 
 بدون ملف `.env.local` يعمل المتجر في **وضع المعاينة**: البيانات محفوظة في متصفحك فقط (منتج تجريبي واحد)، ولا يتصل بأي قاعدة بيانات. في هذا الوضع أول حساب تنشئه يصبح «المالك» لتجربة لوحة الإدارة.

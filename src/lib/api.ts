@@ -131,8 +131,9 @@ export async function placeOrder(lines: CartLine[], delivery: DeliveryInfo, uid:
 
 export async function myOrders(uid: string): Promise<Order[]> {
   if (!db) return pdb().orders.filter((o) => o.uid === uid);
-  const snap = await getDocs(query(collection(db, 'orders'), where('uid', '==', uid), orderBy('createdAt', 'desc')));
-  return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Order, 'id'>) }));
+  // الترتيب في المتصفح حتى لا نحتاج فهرساً مركّباً في Firestore
+  const snap = await getDocs(query(collection(db, 'orders'), where('uid', '==', uid)));
+  return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Order, 'id'>) })).sort((a, b) => b.createdAt - a.createdAt);
 }
 
 export async function allOrders(): Promise<Order[]> {
