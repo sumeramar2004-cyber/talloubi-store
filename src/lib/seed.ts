@@ -7,7 +7,7 @@ import type { Category, Product } from './types';
 export const PREVIEW_CATEGORIES: Category[] = [
   { id: 'desk', name: 'مكتبي', note: 'تنظيم وأدوات مكتب', image: './brand/cat_desk.webp', order: 1, tone: 'cream' },
   { id: 'bags', name: 'حقائبي', note: 'حقائب ومنظمات', image: './brand/cat_bags.webp', order: 2, tone: 'cream' },
-  { id: 'tech', name: 'تقنياتي', note: 'سماعات · شواحن · حوامل', order: 3, tone: 'dark' },
+  { id: 'tech', name: 'تقنياتي', note: 'سماعات · شواحن · حوامل', image: './brand/cat_tech.webp', order: 3, tone: 'cream' },
 ];
 
 export const PREVIEW_PRODUCTS: Product[] = [
