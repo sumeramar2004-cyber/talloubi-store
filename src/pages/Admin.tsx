@@ -1,0 +1,245 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Navigate } from 'react-router-dom';
+import { Icon } from '../components/Icon';
+import { allOrders, authErrorMessage, listProducts, listUsers, saveCategory, saveProduct, setOrderStatus, setRole, setStock } from '../lib/api';
+import { canAssignRole, formatPrice, hasRole, STATUS_LABEL } from '../lib/logic';
+import { useStore } from '../lib/store';
+import type { Category, Order, OrderStatus, Product, Role, UserProfile } from '../lib/types';
+import { Field } from './Checkout';
+
+type Tab = 'orders' | 'products' | 'categories' | 'users';
+const ROLE_LABEL: Record<Role, string> = { owner: 'المالك', admin: 'مدير', staff: 'موظف', customer: 'عميل' };
+const STATUSES = Object.keys(STATUS_LABEL) as OrderStatus[];
+
+export function Admin() {
+  const { user, authReady } = useStore();
+  const [tab, setTab] = useState<Tab>('orders');
+  if (!authReady) return <div className="page"><div className="skel tall" /></div>;
+  if (!user || !hasRole(user.role, 'staff')) return <Navigate to="/account" replace />;
+  const isAdmin = hasRole(user.role, 'admin');
+  const tabs: { k: Tab; label: string; show: boolean }[] = [
+    { k: 'orders', label: 'الطلبات', show: true },
+    { k: 'products', label: isAdmin ? 'المنتجات' : 'المخزون', show: true },
+    { k: 'categories', label: 'التصنيفات', show: isAdmin },
+    { k: 'users', label: 'المستخدمون', show: isAdmin },
+  ];
+  return (
+    <div className="page fade admin">
+      <div className="chips">
+        {tabs.filter((t) => t.show).map((t) => <button key={t.k} className={tab === t.k ? 'chip on' : 'chip'} onClick={() => setTab(t.k)}>{t.label}</button>)}
+      </div>
+      {tab === 'orders' && <Orders />}
+      {tab === 'products' && <Products canEdit={isAdmin} />}
+      {tab === 'categories' && isAdmin && <Categories />}
+      {tab === 'users' && isAdmin && <Users me={user} />}
+    </div>
+  );
+}
+
+function Orders() {
+  const { showToast } = useStore();
+  const [list, setList] = useState<Order[] | null>(null);
+  const [filter, setFilter] = useState<OrderStatus | 'open'>('open');
+  const [open, setOpen] = useState<string | null>(null);
+  const load = useCallback(() => allOrders().then(setList).catch((e) => { showToast(authErrorMessage(e)); setList([]); }), [showToast]);
+  useEffect(() => { void load(); }, [load]);
+  const shown = (list ?? []).filter((o) => (filter === 'open' ? !['delivered', 'cancelled'].includes(o.status) : o.status === filter));
+
+  return (
+    <>
+      <label className="field inline"><span>عرض</span>
+        <select value={filter} onChange={(e) => setFilter(e.target.value as OrderStatus | 'open')}>
+          <option value="open">الطلبات المفتوحة</option>
+          {STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
+        </select>
+      </label>
+      {list === null ? <div className="skel" /> : !shown.length ? <p className="muted">لا توجد طلبات هنا.</p> : (
+        <div className="stack">
+          {shown.map((o) => (
+            <div key={o.id} className="a-card">
+              <button className="a-card-head" onClick={() => setOpen(open === o.id ? null : o.id)} aria-expanded={open === o.id}>
+                <span><strong dir="ltr">#{o.number}</strong><small>{o.delivery.name} · {o.delivery.city}</small></span>
+                <span className="end"><strong>{formatPrice(o.subtotal)}</strong><small className="pill pill-brand-soft">{STATUS_LABEL[o.status]}</small></span>
+              </button>
+              {open === o.id && (
+                <div className="a-card-body">
+                  <a href={`tel:${o.delivery.phone}`} className="btn btn-outline btn-sm" dir="ltr">{o.delivery.phone}</a>
+                  <p className="sm">{o.delivery.address}{o.delivery.notes ? ` — ${o.delivery.notes}` : ''}</p>
+                  <ul className="sm">{o.lines.map((l) => <li key={l.productId + l.variantId}>{l.name} · {l.variantName} × {l.qty}{l.preorder ? ' (حجز مسبق)' : ''}</li>)}</ul>
+                  <label className="field"><span>تغيير الحالة</span>
+                    <select value={o.status} onChange={async (e) => {
+                      try { await setOrderStatus(o.id, e.target.value as OrderStatus); showToast('تم تحديث الحالة'); void load(); } catch (x) { showToast(authErrorMessage(x)); }
+                    }}>{STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}</select>
+                  </label>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+const blankProduct = (): Product => ({
+  id: '', name: '', description: '', categoryId: '', price: 0, images: [], featured: false, preorder: false, active: true,
+  variants: [{ id: 'default', name: 'افتراضي', stock: 0 }], createdAt: Date.now(),
+});
+
+function Products({ canEdit }: { canEdit: boolean }) {
+  const { categories, showToast, reloadCatalog } = useStore();
+  const [list, setList] = useState<Product[] | null>(null);
+  const [edit, setEdit] = useState<Product | null>(null);
+  const load = useCallback(() => listProducts(true).then(setList).catch((e) => { showToast(authErrorMessage(e)); setList([]); }), [showToast]);
+  useEffect(() => { void load(); }, [load]);
+
+  if (edit) return <ProductForm p={edit} categories={categories} onDone={async (saved) => { setEdit(null); if (saved) { await load(); await reloadCatalog(); } }} />;
+
+  return (
+    <>
+      {canEdit && <button className="btn btn-brand btn-block" onClick={() => setEdit(blankProduct())}><Icon name="plus" size={18} /> منتج جديد</button>}
+      {list === null ? <div className="skel" /> : (
+        <div className="stack">
+          {list.map((p) => (
+            <div key={p.id} className="a-card">
+              <div className="a-prod">
+                <img src={p.images[0] ?? './brand/mascot.webp'} alt="" />
+                <span><strong>{p.name}</strong><small>{formatPrice(p.price)}{!p.active ? ' · مخفي' : ''}{p.preorder ? ' · حجز مسبق' : ''}</small></span>
+                {canEdit && <button className="icon-btn" aria-label={`تعديل ${p.name}`} onClick={() => setEdit(p)}><Icon name="edit" size={18} /></button>}
+              </div>
+              <div className="stock-rows">
+                {p.variants.map((v) => (
+                  <label key={v.id} className="stock-row">
+                    <span>{v.hex && <i style={{ background: v.hex }} />}{v.name}</span>
+                    <input type="number" inputMode="numeric" min={0} defaultValue={v.stock} aria-label={`مخزون ${v.name}`}
+                      onBlur={async (e) => {
+                        const q = Math.max(0, Math.floor(Number(e.target.value) || 0));
+                        if (q === v.stock) return;
+                        try { await setStock(p.id, v.id, q); v.stock = q; showToast('تم تحديث المخزون'); void reloadCatalog(); } catch (x) { showToast(authErrorMessage(x)); }
+                      }} />
+                  </label>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+function slug(s: string) {
+  return s.trim().toLowerCase().replace(/[^a-z0-9\u0600-\u06FF]+/g, '-').replace(/^-|-$/g, '') || `p${Date.now()}`;
+}
+
+function ProductForm({ p, categories, onDone }: { p: Product; categories: Category[]; onDone: (saved: boolean) => void }) {
+  const { showToast } = useStore();
+  const [f, setF] = useState<Product>(p);
+  const [busy, setBusy] = useState(false);
+  const isNew = !p.id;
+  const up = (patch: Partial<Product>) => setF({ ...f, ...patch });
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!f.name.trim() || f.price <= 0 || !f.categoryId) return showToast('أكمل الاسم والسعر والتصنيف');
+    setBusy(true);
+    try {
+      await saveProduct({ ...f, id: f.id || slug(f.name), images: f.images.filter(Boolean), variants: f.variants.map((v, i) => ({ ...v, id: v.id || `v${i}` })) });
+      showToast('تم الحفظ'); onDone(true);
+    } catch (x) { showToast(authErrorMessage(x)); } finally { setBusy(false); }
+  };
+
+  return (
+    <form className="form" onSubmit={save}>
+      <h2>{isNew ? 'منتج جديد' : 'تعديل المنتج'}</h2>
+      <Field label="اسم المنتج"><input value={f.name} onChange={(e) => up({ name: e.target.value })} /></Field>
+      <Field label="الوصف"><textarea rows={3} value={f.description} onChange={(e) => up({ description: e.target.value })} /></Field>
+      <div className="row2">
+        <Field label="السعر (د.ل)"><input type="number" inputMode="decimal" min={0} value={f.price || ''} onChange={(e) => up({ price: Number(e.target.value) })} /></Field>
+        <Field label="التصنيف"><select value={f.categoryId} onChange={(e) => up({ categoryId: e.target.value })}><option value="">اختر</option>{categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
+      </div>
+      <Field label="روابط الصور (رابط في كل سطر)"><textarea rows={3} dir="ltr" value={f.images.join('\n')} onChange={(e) => up({ images: e.target.value.split('\n').map((s) => s.trim()) })} /></Field>
+      <Field label="متوافق مع (اختياري)"><input value={f.compatibleWith ?? ''} onChange={(e) => up({ compatibleWith: e.target.value })} /></Field>
+      <label className="switch-row"><span>منتج مميز (اختيارات طلوبي)</span><input type="checkbox" checked={f.featured} onChange={(e) => up({ featured: e.target.checked })} /></label>
+      <label className="switch-row"><span>حجز مسبق</span><input type="checkbox" checked={f.preorder} onChange={(e) => up({ preorder: e.target.checked })} /></label>
+      {f.preorder && <Field label="موعد التوفر المتوقع"><input placeholder="مثال: خلال 3 أسابيع" value={f.preorderEta ?? ''} onChange={(e) => up({ preorderEta: e.target.value })} /></Field>}
+      <label className="switch-row"><span>ظاهر في المتجر</span><input type="checkbox" checked={f.active} onChange={(e) => up({ active: e.target.checked })} /></label>
+
+      <h3>الألوان والمخزون</h3>
+      {f.variants.map((v, i) => (
+        <div key={i} className="variant-row">
+          <input aria-label="اسم اللون" placeholder="اللون" value={v.name} onChange={(e) => up({ variants: f.variants.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} />
+          <input aria-label="لون العيّنة" type="color" value={v.hex ?? '#cccccc'} onChange={(e) => up({ variants: f.variants.map((x, j) => (j === i ? { ...x, hex: e.target.value } : x)) })} />
+          <input aria-label="المخزون" type="number" min={0} value={v.stock} onChange={(e) => up({ variants: f.variants.map((x, j) => (j === i ? { ...x, stock: Math.max(0, Number(e.target.value) || 0) } : x)) })} />
+          <button type="button" className="icon-btn" aria-label="حذف اللون" disabled={f.variants.length === 1} onClick={() => up({ variants: f.variants.filter((_, j) => j !== i) })}><Icon name="trash" size={18} /></button>
+        </div>
+      ))}
+      <button type="button" className="btn btn-outline btn-sm" onClick={() => up({ variants: [...f.variants, { id: `v${Date.now()}`, name: '', stock: 0 }] })}><Icon name="plus" size={16} /> إضافة لون</button>
+
+      <div className="row2 gap-top">
+        <button type="button" className="btn btn-outline" onClick={() => onDone(false)}>إلغاء</button>
+        <button className="btn btn-brand" disabled={busy}>{busy ? 'جارٍ الحفظ…' : 'حفظ'}</button>
+      </div>
+    </form>
+  );
+}
+
+function Categories() {
+  const { categories, showToast, reloadCatalog } = useStore();
+  const [f, setF] = useState<Category>({ id: '', name: '', note: '', image: '', order: categories.length + 1, tone: 'cream' });
+  const save = async (c: Category) => {
+    if (!c.name.trim()) return showToast('اكتب اسم التصنيف');
+    try { await saveCategory({ ...c, id: c.id || slug(c.name) }); showToast('تم الحفظ'); await reloadCatalog(); setF({ id: '', name: '', note: '', image: '', order: categories.length + 2, tone: 'cream' }); }
+    catch (x) { showToast(authErrorMessage(x)); }
+  };
+  return (
+    <div className="stack">
+      {categories.map((c) => (
+        <button key={c.id} className="a-card a-card-head" onClick={() => setF(c)}>
+          <span><strong>{c.name}</strong><small>{c.note}</small></span><Icon name="edit" size={18} />
+        </button>
+      ))}
+      <form className="form a-card pad" onSubmit={(e) => { e.preventDefault(); void save(f); }}>
+        <h3>{f.id ? `تعديل «${f.name}»` : 'تصنيف جديد'}</h3>
+        <Field label="الاسم"><input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
+        <Field label="وصف قصير"><input value={f.note ?? ''} onChange={(e) => setF({ ...f, note: e.target.value })} /></Field>
+        <Field label="رابط الصورة (اختياري)"><input dir="ltr" value={f.image ?? ''} onChange={(e) => setF({ ...f, image: e.target.value })} /></Field>
+        <div className="row2">
+          <Field label="الترتيب"><input type="number" value={f.order} onChange={(e) => setF({ ...f, order: Number(e.target.value) })} /></Field>
+          <Field label="الشكل"><select value={f.tone} onChange={(e) => setF({ ...f, tone: e.target.value as Category['tone'] })}><option value="cream">كريمي</option><option value="dark">داكن</option><option value="brand">عنابي</option></select></Field>
+        </div>
+        <button className="btn btn-brand btn-block">حفظ التصنيف</button>
+      </form>
+    </div>
+  );
+}
+
+function Users({ me }: { me: UserProfile }) {
+  const { showToast } = useStore();
+  const [list, setList] = useState<UserProfile[] | null>(null);
+  const [q, setQ] = useState('');
+  const load = useCallback(() => listUsers().then(setList).catch((e) => { showToast(authErrorMessage(e)); setList([]); }), [showToast]);
+  useEffect(() => { void load(); }, [load]);
+  const shown = (list ?? []).filter((u) => `${u.name} ${u.email}`.toLowerCase().includes(q.toLowerCase()));
+  return (
+    <>
+      <div className="search"><Icon name="search" size={18} /><input aria-label="بحث في المستخدمين" placeholder="ابحث بالاسم أو البريد" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+      <div className="stack">
+        {shown.map((u) => {
+          const options = (['customer', 'staff', 'admin'] as Role[]).filter((r) => r === u.role || canAssignRole(me.role, u.role, r));
+          const locked = u.uid === me.uid || options.length <= 1;
+          return (
+            <div key={u.uid} className="a-card a-card-head">
+              <span><strong>{u.name || '—'}</strong><small dir="ltr">{u.email}</small></span>
+              {locked ? <span className="pill pill-brand-soft">{ROLE_LABEL[u.role]}</span> : (
+                <select aria-label={`دور ${u.email}`} value={u.role} onChange={async (e) => {
+                  try { await setRole(u.uid, e.target.value as Role); showToast('تم تحديث الصلاحية'); void load(); } catch (x) { showToast(authErrorMessage(x)); }
+                }}>{options.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</select>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </>
+  );
+}

@@ -1,0 +1,46 @@
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
+import './styles.css';
+import { StoreProvider } from './lib/store';
+import { Layout } from './components/Layout';
+import { Welcome } from './pages/Welcome';
+import { Home } from './pages/Home';
+import { Categories } from './pages/Categories';
+import { Shop } from './pages/Shop';
+import { ProductPage } from './pages/Product';
+import { Cart } from './pages/Cart';
+import { Checkout } from './pages/Checkout';
+import { Account, Login, OrderDone } from './pages/Account';
+import { Admin } from './pages/Admin';
+
+function Start() {
+  return sessionStorage.getItem('talloubi-welcomed') ? <Navigate to="/home" replace /> : <Welcome />;
+}
+
+createRoot(document.getElementById('root')!).render(
+  <StrictMode>
+    <StoreProvider>
+      <HashRouter>
+        <Routes>
+          <Route path="/" element={<Start />} />
+          <Route path="/welcome" element={<Welcome />} />
+          <Route element={<Layout />}>
+            <Route path="/home" element={<Home />} />
+            <Route path="/categories" element={<Categories />} />
+            <Route path="/shop" element={<Shop />} />
+            <Route path="/preorders" element={<Shop preorderOnly />} />
+            <Route path="/product/:id" element={<ProductPage />} />
+            <Route path="/cart" element={<Cart />} />
+            <Route path="/checkout" element={<Checkout />} />
+            <Route path="/login" element={<Login />} />
+            <Route path="/account" element={<Account />} />
+            <Route path="/order/:id" element={<OrderDone />} />
+            <Route path="/admin" element={<Admin />} />
+          </Route>
+          <Route path="*" element={<Navigate to="/home" replace />} />
+        </Routes>
+      </HashRouter>
+    </StoreProvider>
+  </StrictMode>,
+);
