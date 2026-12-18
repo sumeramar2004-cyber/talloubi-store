@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
+import './lib/safeStorage';
 import './styles.css';
 import { StoreProvider } from './lib/store';
 import { Layout } from './components/Layout';
