@@ -190,6 +190,7 @@ h1, h2, h3 { font-family: var(--f-display); line-height: 1.35; margin: 0; }
 .summary > div { display: flex; justify-content: space-between; gap: 12px; }
 .summary .total { border-top: 1px solid var(--line); padding-top: 10px; font-size: 16px; }
 .form { display: grid; gap: 12px; }
+.form > * { min-width: 0; } /* يمنع صف الاقتراحات الأفقي من توسيع الصفحة على الهاتف */
 .form h2 { font-size: 18px; margin-top: 8px; } .form h3 { font-size: 16px; margin-top: 6px; }
 .field { display: grid; gap: 6px; font-size: 13px; font-weight: 600; }
 .field input, .field select, .field textarea, .variant-row input, .a-card select { min-height: 50px; border: 1px solid var(--line); border-radius: var(--r-sm); padding: 0 14px; font-size: 16px; background: #fff; font-weight: 400; width: 100%; }
