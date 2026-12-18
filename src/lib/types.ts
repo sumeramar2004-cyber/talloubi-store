@@ -61,6 +61,10 @@ export interface DeliveryInfo {
   notes?: string;
 }
 
+export type PaymentMethod = 'cod' | 'bank';
+/** unpaid: لم يُدفع · pending_review: حوالة بانتظار مراجعة الإدارة · paid: تم التحقق · rejected: رُفض الإثبات */
+export type PaymentStatus = 'unpaid' | 'pending_review' | 'paid' | 'rejected';
+
 export interface Order {
   id: string;
   number: string;
@@ -68,10 +72,22 @@ export interface Order {
   lines: CartLine[];
   subtotal: number;
   delivery: DeliveryInfo;
-  payment: 'cod';
+  payment: PaymentMethod;
   status: OrderStatus;
   hasPreorder: boolean;
   createdAt: number;
+  /* الحقول التالية أضيفت لاحقاً؛ الطلبات القديمة قد لا تحتويها */
+  /** معرّف مدينة التوصيل المعتمدة، أو null عند «مدينة أخرى» */
+  cityId?: string | null;
+  /** سعر التوصيل المعتمد وقت الطلب (null = يُحدَّد لاحقاً من الإدارة) */
+  deliveryFee?: number | null;
+  /** الإجمالي = المجموع + التوصيل (null حتى يُحدَّد سعر التوصيل) */
+  total?: number | null;
+  paymentStatus?: PaymentStatus;
+  transferRef?: string;
+  hasProof?: boolean;
+  /** ملاحظة الإدارة على الدفع (مثلاً سبب رفض الإثبات) */
+  paymentNote?: string;
 }
 
 export interface UserProfile {
@@ -79,5 +95,57 @@ export interface UserProfile {
   email: string;
   name: string;
   phone?: string;
+  city?: string;
+  cityId?: string | null;
   role: Role;
+  /** false إذا لم يُنشأ ملف المستخدم في قاعدة البيانات بعد */
+  hasProfile?: boolean;
+}
+
+/** مدينة توصيل معتمدة من لوحة الإدارة */
+export interface City {
+  id: string;
+  name: string;
+  /** سعر التوصيل بالدينار الليبي */
+  fee: number;
+  active: boolean;
+  order: number;
+}
+
+/** إعدادات المتجر العامة (settings/public) — يقرأها الجميع ويعدّلها المدير */
+export interface StoreSettings {
+  payments: { cod: boolean; bank: boolean };
+  contact: { whatsapp: string; instagram: string; facebook: string; tiktok: string };
+  about: string;
+  deliveryNote: string;
+  pages: { privacy: string; terms: string; returns: string; faq: string };
+}
+
+/** بيانات الحساب المصرفي (settings/bank) — يقرأها المسجّلون ويعدّلها المالك فقط */
+export interface BankDetails {
+  bankName: string;
+  accountName: string;
+  accountNumber: string;
+  iban: string;
+  instructions: string;
+}
+
+/** إعلان في قسم «وصل حديثاً» بالصفحة الرئيسية */
+export interface HomeAd {
+  id: string;
+  title: string;
+  description: string;
+  /** رابط صورة أو صورة مضغوطة (data URL) */
+  image: string;
+  buttonText: string;
+  /** رابط داخلي يبدأ بـ / أو خارجي https:// */
+  link: string;
+  /** منتج مرتبط (له الأولوية على الرابط) */
+  productId: string;
+  active: boolean;
+  order: number;
+  /** بداية ونهاية فترة العرض (اختياري) — ms */
+  startAt: number | null;
+  endAt: number | null;
+  createdAt: number;
 }

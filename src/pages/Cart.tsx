@@ -1,12 +1,26 @@
-import { Link, useNavigate } from 'react-router-dom';
+import { useEffect } from 'react';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { Icon } from '../components/Icon';
 import { EmptyState } from '../components/ProductCard';
 import { formatPrice } from '../lib/logic';
 import { useStore } from '../lib/store';
 
 export function Cart() {
-  const { cart, subtotal, setQty, products } = useStore();
+  const { cart, subtotal, setQty, products, user, authReady, updateLine, catalogReady } = useStore();
   const nav = useNavigate();
+
+  // مزامنة أسعار السلة مع الأسعار الحالية في المتجر
+  useEffect(() => {
+    if (!catalogReady) return;
+    for (const l of cart) {
+      const p = products.find((x) => x.id === l.productId);
+      if (p && p.price !== l.price) updateLine(l.productId, l.variantId, { price: p.price });
+    }
+  }, [catalogReady, products, cart, updateLine]);
+
+  if (!authReady) return <div className="page"><div className="skel tall" /></div>;
+  // السلة للمسجّلين فقط
+  if (!user) return <Navigate to="/login?next=/cart&reason=cart" replace />;
 
   if (!cart.length) {
     return <div className="page"><EmptyState title="سلتك فاضية" text="خلّنا نرتب لك شي حلو." action={<Link to="/shop" className="btn btn-brand">تصفّح المنتجات</Link>} /></div>;
@@ -40,8 +54,7 @@ export function Cart() {
 
       <div className="summary">
         <div><span>المجموع الفرعي</span><strong>{formatPrice(subtotal)}</strong></div>
-        <div className="muted"><span>التوصيل</span><span>يُحدَّد ويُؤكَّد معك</span></div>
-        <div className="muted"><span>طريقة الدفع</span><span>الدفع عند الاستلام</span></div>
+        <div className="muted"><span>التوصيل</span><span>حسب مدينتك في الخطوة التالية</span></div>
       </div>
 
       <div className="action-bar">

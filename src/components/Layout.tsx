@@ -4,6 +4,8 @@ import { Icon, type IconName } from './Icon';
 import { useStore } from '../lib/store';
 import { hasRole } from '../lib/logic';
 import { isConfigured, WHATSAPP } from '../lib/firebase';
+import { whatsappLink } from '../lib/logic';
+import { Footer } from './Footer';
 
 const TABS: { to: string; label: string; icon: IconName; match: string[] }[] = [
   { to: '/home', label: 'الرئيسية', icon: 'home', match: ['/home'] },
@@ -15,18 +17,24 @@ const TABS: { to: string; label: string; icon: IconName; match: string[] }[] = [
 const TITLES: [string, string][] = [
   ['/shop', 'المنتجات'], ['/categories', 'التصنيفات'], ['/product', 'تفاصيل المنتج'], ['/cart', 'السلة'],
   ['/checkout', 'إتمام الطلب'], ['/login', 'حسابي'], ['/account', 'حسابي'], ['/order', 'طلبك'],
-  ['/preorders', 'الحجز المسبق'], ['/admin', 'لوحة الإدارة'],
+  ['/preorders', 'الحجز المسبق'], ['/admin', 'لوحة الإدارة'], ['/page', 'طلوبي'],
 ];
 
 export function Layout() {
   const { pathname } = useLocation();
   const nav = useNavigate();
-  const { count, toast, user } = useStore();
+  const { count, toast, user, settings } = useStore();
   const isHome = pathname === '/home';
   const title = TITLES.find(([p]) => pathname.startsWith(p))?.[1] ?? '';
-  const showBack = /^\/(product|checkout|order|admin|login|preorders|categories)/.test(pathname);
+  const showBack = /^\/(product|checkout|order|admin|login|preorders|categories|page)/.test(pathname);
+  const showFooter = /^\/(home|shop|categories|preorders|account|page)/.test(pathname);
+  const wa = settings.contact.whatsapp || WHATSAPP;
 
-  useEffect(() => { window.scrollTo({ top: 0 }); }, [pathname]);
+  const { hash } = useLocation();
+  useEffect(() => {
+    if (hash) { const el = document.getElementById(hash.slice(1)); if (el) { el.scrollIntoView(); return; } }
+    window.scrollTo({ top: 0 });
+  }, [pathname, hash]);
 
   return (
     <div className="app">
@@ -49,6 +57,7 @@ export function Layout() {
 
       <main className="main" key={pathname}>
         <Outlet />
+        {showFooter && <Footer />}
       </main>
 
       <nav className="bottom-nav" aria-label="التنقل الرئيسي">
@@ -64,7 +73,7 @@ export function Layout() {
         })}
       </nav>
 
-      {isHome && <a className="wa-fab" href={`https://wa.me/${WHATSAPP}`} target="_blank" rel="noreferrer" aria-label="تواصل معنا عبر واتساب">
+      {isHome && wa && <a className="wa-fab" href={whatsappLink(wa)} target="_blank" rel="noreferrer" aria-label="تواصل معنا عبر واتساب">
         <Icon name="chat" size={22} />
       </a>}
 

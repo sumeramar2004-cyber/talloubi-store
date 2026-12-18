@@ -42,7 +42,13 @@ export function ProductPage() {
 
   const add = () => {
     if (!v || max <= 0) return;
-    addToCart({ productId: p.id, variantId: v.id, name: p.name, variantName: v.name, price: p.price, image: v.image || images[0], qty: Math.min(qty, max), preorder: p.preorder }, p.preorder ? 99 : v.stock);
+    const ok = addToCart({ productId: p.id, variantId: v.id, name: p.name, variantName: v.name, price: p.price, image: v.image || images[0], qty: Math.min(qty, max), preorder: p.preorder }, p.preorder ? 99 : v.stock);
+    if (!ok) {
+      // الزائر: نحفظ اختياره ونحوّله لتسجيل الدخول، ثم يُضاف المنتج لسلته تلقائياً
+      showToast('سجّل دخولك أو أنشئ حساباً أولاً');
+      nav(`/login?next=${encodeURIComponent(`/product/${p.id}`)}&reason=cart`);
+      return;
+    }
     showToast('أُضيف إلى السلة ✓');
     setQty(1);
   };

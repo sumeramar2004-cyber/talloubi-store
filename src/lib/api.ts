@@ -1,5 +1,5 @@
 import {
-  collection, doc, getDoc, getDocs, orderBy, query, runTransaction, setDoc, updateDoc, where,
+  collection, deleteDoc, doc, getDoc, getDocs, orderBy, query, runTransaction, setDoc, updateDoc, where, writeBatch,
 } from 'firebase/firestore';
 import {
   createUserWithEmailAndPassword, onAuthStateChanged, sendPasswordResetEmail,
@@ -7,8 +7,11 @@ import {
 } from 'firebase/auth';
 import { auth, db, isConfigured } from './firebase';
 import { PREVIEW_CATEGORIES, PREVIEW_PRODUCTS } from './seed';
-import { cartSubtotal, makeOrderNumber } from './logic';
-import type { CartLine, Category, DeliveryInfo, Order, OrderStatus, Product, Role, UserProfile } from './types';
+import { cartSubtotal, makeOrderNumber, mergeSettings, orderTotal } from './logic';
+import type {
+  BankDetails, CartLine, Category, City, DeliveryInfo, HomeAd, Order, OrderStatus, PaymentMethod, PaymentStatus,
+  Product, Role, StoreSettings, UserProfile,
+} from './types';
 
 export class StockError extends Error {
   constructor(public line: CartLine, public available: number) {
@@ -22,13 +25,19 @@ const stockId = (productId: string, variantId: string) => `${productId}__${varia
 /* وضع المعاينة: تخزين محلي في المتصفح فقط                              */
 /* ------------------------------------------------------------------ */
 const LS = 'talloubi-preview-v1';
-interface PreviewDb { categories: Category[]; products: Product[]; orders: Order[]; users: UserProfile[]; me: string | null }
+interface PreviewDb {
+  categories: Category[]; products: Product[]; orders: Order[]; users: UserProfile[]; me: string | null;
+  cities: City[]; ads: HomeAd[]; settings: Partial<StoreSettings> | null; bank: BankDetails | null; proofs: Record<string, string>;
+}
 function pdb(): PreviewDb {
   const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(LS) : null;
-  if (raw) try { return JSON.parse(raw) as PreviewDb; } catch { /* يعاد الإنشاء */ }
-  return { categories: PREVIEW_CATEGORIES, products: PREVIEW_PRODUCTS, orders: [], users: [], me: null };
+  // لا بيانات افتراضية للمدن أو الإعلانات أو البنك: تُضاف من لوحة الإدارة فقط
+  const empty: PreviewDb = { categories: PREVIEW_CATEGORIES, products: PREVIEW_PRODUCTS, orders: [], users: [], me: null, cities: [], ads: [], settings: null, bank: null, proofs: {} };
+  if (raw) try { return { ...empty, ...(JSON.parse(raw) as Partial<PreviewDb>) }; } catch { /* يعاد الإنشاء */ }
+  return empty;
 }
 function psave(d: PreviewDb) { localStorage.setItem(LS, JSON.stringify(d)); }
+const newId = (p: string) => `${p}${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`;
 const authListeners = new Set<(u: UserProfile | null) => void>();
 function pme(d = pdb()) { return d.users.find((u) => u.uid === d.me) ?? null; }
 function pnotify() { const u = pme(); authListeners.forEach((f) => f(u)); }
@@ -90,27 +99,137 @@ export async function saveCategory(c: Category): Promise<void> {
 }
 
 /* ------------------------------------------------------------------ */
-/* الطلبات — الدفع عند الاستلام                                           */
+/* إعدادات المتجر · المدن · الإعلانات                                    */
 /* ------------------------------------------------------------------ */
-export async function placeOrder(lines: CartLine[], delivery: DeliveryInfo, uid: string | null): Promise<Order> {
+export async function getSettings(): Promise<StoreSettings> {
+  if (!db) return mergeSettings(pdb().settings);
+  const snap = await getDoc(doc(db, 'settings', 'public'));
+  return mergeSettings(snap.exists() ? (snap.data() as Partial<StoreSettings>) : null);
+}
+
+export async function saveSettings(s: StoreSettings): Promise<void> {
+  const clean = mergeSettings(s);
+  if (!db) { const d = pdb(); d.settings = clean; psave(d); return; }
+  await setDoc(doc(db, 'settings', 'public'), clean);
+}
+
+/** بيانات البنك: تُقرأ للمسجّلين فقط. تُرجع null إذا لم تُضبط أو تعذّرت القراءة */
+export async function getBank(): Promise<BankDetails | null> {
+  if (!db) return pdb().bank;
+  try {
+    const snap = await getDoc(doc(db, 'settings', 'bank'));
+    return snap.exists() ? (snap.data() as BankDetails) : null;
+  } catch { return null; }
+}
+
+export async function saveBank(b: BankDetails): Promise<void> {
+  const clean: BankDetails = {
+    bankName: b.bankName.trim(), accountName: b.accountName.trim(), accountNumber: b.accountNumber.trim(),
+    iban: b.iban.trim(), instructions: b.instructions.trim(),
+  };
+  if (!db) { const d = pdb(); d.bank = clean; psave(d); return; }
+  await setDoc(doc(db, 'settings', 'bank'), clean);
+}
+
+export async function listCities(): Promise<City[]> {
+  if (!db) return [...pdb().cities].sort((a, b) => a.order - b.order);
+  const snap = await getDocs(collection(db, 'cities'));
+  return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<City, 'id'>) })).sort((a, b) => a.order - b.order);
+}
+
+export async function saveCity(c: City): Promise<City> {
+  const id = c.id || (db ? doc(collection(db, 'cities')).id : newId('c'));
+  const data = { name: c.name.trim(), fee: c.fee, active: c.active, order: c.order };
+  if (!db) {
+    const d = pdb(); const i = d.cities.findIndex((x) => x.id === id);
+    if (i === -1) d.cities.push({ id, ...data }); else d.cities[i] = { id, ...data };
+    psave(d); return { id, ...data };
+  }
+  await setDoc(doc(db, 'cities', id), data);
+  return { id, ...data };
+}
+
+/** حذف مدينة لا يمس الطلبات القديمة: كل طلب يحفظ اسم المدينة وسعر التوصيل وقت إنشائه */
+export async function deleteCity(id: string): Promise<void> {
+  if (!db) { const d = pdb(); d.cities = d.cities.filter((c) => c.id !== id); psave(d); return; }
+  await deleteDoc(doc(db, 'cities', id));
+}
+
+/** activeOnly=true للمتجر (القواعد تسمح للعامة بقراءة الإعلانات المفعّلة فقط) */
+export async function listAds(activeOnly: boolean): Promise<HomeAd[]> {
+  if (!db) return pdb().ads.filter((a) => !activeOnly || a.active);
+  const base = activeOnly ? query(collection(db, 'ads'), where('active', '==', true)) : collection(db, 'ads');
+  const snap = await getDocs(base);
+  return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<HomeAd, 'id'>) })).sort((a, b) => a.order - b.order);
+}
+
+export async function saveAd(a: HomeAd): Promise<void> {
+  const id = a.id || (db ? doc(collection(db, 'ads')).id : newId('ad'));
+  const { id: _i, ...data } = { ...a, title: a.title.trim(), description: a.description.trim(), buttonText: a.buttonText.trim(), link: a.link.trim() };
+  if (!db) {
+    const d = pdb(); const i = d.ads.findIndex((x) => x.id === id);
+    if (i === -1) d.ads.push({ id, ...data }); else d.ads[i] = { id, ...data };
+    psave(d); return;
+  }
+  await setDoc(doc(db, 'ads', id), data);
+}
+
+export async function deleteAd(id: string): Promise<void> {
+  if (!db) { const d = pdb(); d.ads = d.ads.filter((a) => a.id !== id); psave(d); return; }
+  await deleteDoc(doc(db, 'ads', id));
+}
+
+/* ------------------------------------------------------------------ */
+/* الطلبات — الدفع عند الاستلام أو التحويل المصرفي                        */
+/* ------------------------------------------------------------------ */
+export class CheckoutChanged extends Error {}
+
+export interface PlaceOrderInput {
+  lines: CartLine[];
+  delivery: DeliveryInfo;
+  uid: string;
+  /** null = «مدينة أخرى» (سعر التوصيل يُحدَّد لاحقاً) */
+  cityId: string | null;
+  /** سعر التوصيل الذي رآه العميل — يُتحقق منه مقابل سعر المدينة الحالي */
+  deliveryFee: number | null;
+  payment: PaymentMethod;
+  transferRef: string;
+}
+
+export async function placeOrder(input: PlaceOrderInput): Promise<Order> {
+  const { lines, delivery, uid, cityId, deliveryFee, payment } = input;
   if (!lines.length) throw new Error('السلة فارغة');
-  const base = {
-    number: makeOrderNumber(), uid, lines, subtotal: cartSubtotal(lines), delivery,
-    payment: 'cod' as const, status: 'new' as OrderStatus,
+  if (!uid) throw new Error('سجّل دخولك أولاً لإتمام الطلب');
+  const transferRef = payment === 'bank' ? input.transferRef.trim().slice(0, 64) : '';
+  const subtotal = cartSubtotal(lines);
+  const fee = cityId ? deliveryFee : null;
+  const base: Omit<Order, 'id'> = {
+    number: makeOrderNumber(), uid, lines, subtotal, delivery,
+    payment, status: 'new' as OrderStatus,
     hasPreorder: lines.some((l) => l.preorder), createdAt: Date.now(),
+    cityId, deliveryFee: fee, total: orderTotal(subtotal, fee),
+    paymentStatus: payment === 'bank' && transferRef ? 'pending_review' : 'unpaid',
+    transferRef, hasProof: false,
   };
 
   if (!db) {
     const d = pdb();
+    if (cityId) {
+      const c = d.cities.find((x) => x.id === cityId);
+      if (!c || !c.active) throw new CheckoutChanged('هذه المدينة لم تعد متاحة للتوصيل، اختر مدينة أخرى');
+      if (c.fee !== fee) throw new CheckoutChanged(`تغيّر سعر التوصيل إلى ${c.fee} د.ل، راجع الإجمالي ثم أكّد الطلب`);
+    }
     for (const l of lines) {
+      const p = d.products.find((x) => x.id === l.productId);
+      if (!p || !p.active) throw new CheckoutChanged(`«${l.name}» لم يعد متوفراً، احذفه من السلة`);
+      if (p.price !== l.price) throw new CheckoutChanged(`تغيّر سعر «${l.name}»، راجع سلتك`);
       if (l.preorder) continue;
-      const v = d.products.find((p) => p.id === l.productId)?.variants.find((x) => x.id === l.variantId);
+      const v = p.variants.find((x) => x.id === l.variantId);
       if (!v || v.stock < l.qty) throw new StockError(l, v?.stock ?? 0);
     }
     for (const l of lines) {
       if (l.preorder) continue;
-      const v = d.products.find((p) => p.id === l.productId)!.variants.find((x) => x.id === l.variantId)!;
-      v.stock -= l.qty;
+      d.products.find((p) => p.id === l.productId)!.variants.find((x) => x.id === l.variantId)!.stock -= l.qty;
     }
     const order: Order = { id: `p${Date.now()}`, ...base };
     d.orders.unshift(order); psave(d); return order;
@@ -118,6 +237,21 @@ export async function placeOrder(lines: CartLine[], delivery: DeliveryInfo, uid:
 
   const orderRef = doc(collection(db, 'orders'));
   await runTransaction(db, async (tx) => {
+    // كل القراءات أولاً: المدينة، المنتجات (للتأكد من الأسعار)، المخزون
+    if (cityId) {
+      const c = await tx.get(doc(db!, 'cities', cityId));
+      const cd = c.data() as Omit<City, 'id'> | undefined;
+      if (!cd || !cd.active) throw new CheckoutChanged('هذه المدينة لم تعد متاحة للتوصيل، اختر مدينة أخرى');
+      if (cd.fee !== fee) throw new CheckoutChanged(`تغيّر سعر التوصيل إلى ${cd.fee} د.ل، راجع الإجمالي ثم أكّد الطلب`);
+      if (cd.name !== delivery.city) throw new CheckoutChanged('تغيّرت بيانات المدينة، أعد اختيارها');
+    }
+    const pids = [...new Set(lines.map((l) => l.productId))];
+    const psnaps = await Promise.all(pids.map((id) => tx.get(doc(db!, 'products', id))));
+    for (const l of lines) {
+      const pd = psnaps[pids.indexOf(l.productId)].data() as Product | undefined;
+      if (!pd || !pd.active) throw new CheckoutChanged(`«${l.name}» لم يعد متوفراً، احذفه من السلة`);
+      if (pd.price !== l.price) throw new CheckoutChanged(`تغيّر سعر «${l.name}»، راجع سلتك`);
+    }
     const stockLines = lines.filter((l) => !l.preorder);
     const refs = stockLines.map((l) => doc(db!, 'stock', stockId(l.productId, l.variantId)));
     const snaps = await Promise.all(refs.map((r) => tx.get(r)));
@@ -129,6 +263,46 @@ export async function placeOrder(lines: CartLine[], delivery: DeliveryInfo, uid:
     tx.set(orderRef, base);
   });
   return { id: orderRef.id, ...base };
+}
+
+/**
+ * العميل يرسل رقم الحوالة و/أو صورة الإثبات. هذا لا يجعل الطلب مدفوعاً:
+ * يصبح «قيد المراجعة» حتى تتحقق الإدارة.
+ */
+export async function submitPayment(order: Order, transferRef: string, proof: string | null): Promise<Partial<Order>> {
+  const ref = transferRef.trim().slice(0, 64);
+  if (!ref && !proof && !order.hasProof) throw new Error('اكتب رقم الحوالة أو أرفق صورة الإثبات');
+  const patch = { transferRef: ref, hasProof: !!proof || !!order.hasProof, paymentStatus: 'pending_review' as PaymentStatus };
+  if (!db) {
+    const d = pdb(); const o = d.orders.find((x) => x.id === order.id);
+    if (o) Object.assign(o, patch); if (proof) d.proofs[order.id] = proof; psave(d); return patch;
+  }
+  const batch = writeBatch(db);
+  if (proof) batch.set(doc(db, 'paymentProofs', order.id), { uid: order.uid, image: proof, createdAt: Date.now() });
+  batch.update(doc(db, 'orders', order.id), patch);
+  await batch.commit();
+  return patch;
+}
+
+export async function getProof(orderId: string): Promise<string | null> {
+  if (!db) return pdb().proofs[orderId] ?? null;
+  const snap = await getDoc(doc(db, 'paymentProofs', orderId));
+  return snap.exists() ? (snap.data().image as string) : null;
+}
+
+/** للمدير فما فوق: قبول أو رفض الدفع */
+export async function reviewPayment(orderId: string, paymentStatus: PaymentStatus, paymentNote: string): Promise<void> {
+  const patch = { paymentStatus, paymentNote: paymentNote.trim().slice(0, 280) };
+  if (!db) { const d = pdb(); const o = d.orders.find((x) => x.id === orderId); if (o) Object.assign(o, patch); psave(d); return; }
+  await updateDoc(doc(db, 'orders', orderId), patch);
+}
+
+/** للمدير فما فوق: تحديد سعر التوصيل لطلب (مثلاً «مدينة أخرى») — يُحفظ داخل الطلب */
+export async function setOrderFee(o: Order, fee: number | null): Promise<Partial<Order>> {
+  const patch = { deliveryFee: fee, total: orderTotal(o.subtotal, fee) };
+  if (!db) { const d = pdb(); const x = d.orders.find((y) => y.id === o.id); if (x) Object.assign(x, patch); psave(d); return patch; }
+  await updateDoc(doc(db, 'orders', o.id), patch);
+  return patch;
 }
 
 export async function myOrders(uid: string): Promise<Order[]> {
@@ -157,18 +331,46 @@ export function onUser(cb: (u: UserProfile | null) => void): () => void {
     authListeners.add(cb); cb(pme());
     return () => { authListeners.delete(cb); };
   }
-  return onAuthStateChanged(auth, async (u) => {
+  const load = async (u: import('firebase/auth').User | null) => {
     if (!u) return cb(null);
-    const ref = doc(db!, 'users', u.uid);
-    let snap = await getDoc(ref).catch(() => null);
-    if (snap && !snap.exists()) {
-      // ملف المستخدم ناقص (مثلاً تعذّر إنشاؤه عند التسجيل): ننشئه الآن بدور عميل
-      await setDoc(ref, { email: u.email ?? '', name: u.displayName ?? '', phone: '', role: 'customer' }).catch(() => undefined);
-      snap = await getDoc(ref).catch(() => null);
-    }
-    const data = snap?.data() as Partial<UserProfile> | undefined;
-    cb({ uid: u.uid, email: u.email ?? '', name: data?.name ?? u.displayName ?? '', phone: data?.phone, role: (data?.role as Role) ?? 'customer' });
-  });
+    const snap = await getDoc(doc(db!, 'users', u.uid)).catch(() => null);
+    const data = snap?.exists() ? (snap.data() as Partial<UserProfile>) : undefined;
+    // إن لم يوجد ملف المستخدم، تطلب الواجهة إكمال البيانات (الاسم والهاتف والمدينة) قبل إنشائه
+    cb({
+      uid: u.uid, email: u.email ?? '', name: data?.name ?? u.displayName ?? '', phone: data?.phone || undefined,
+      city: data?.city || undefined, cityId: data?.cityId ?? null, role: (data?.role as Role) ?? 'customer', hasProfile: !!data,
+    });
+  };
+  const unsub = onAuthStateChanged(auth, load);
+  const reload = () => load(auth!.currentUser);
+  profileReloaders.add(reload);
+  return () => { unsub(); profileReloaders.delete(reload); };
+}
+
+const profileReloaders = new Set<() => Promise<void>>();
+/** يعيد قراءة ملف المستخدم الحالي بعد تعديله */
+export async function refreshUser(): Promise<void> {
+  if (!db) { pnotify(); return; }
+  await Promise.all([...profileReloaders].map((f) => f()));
+}
+
+/** هل ينقص ملف المستخدم بيانات إجبارية؟ */
+export function profileIncomplete(u: UserProfile): boolean {
+  return u.hasProfile === false || !u.phone || !u.city;
+}
+
+export interface ProfileInput { name: string; phone: string; city: string; cityId: string | null }
+
+/** إنشاء ملف المستخدم إن لم يوجد، أو تحديث بياناته (لا يمس الدور أبداً) */
+export async function saveProfile(u: UserProfile, p: ProfileInput): Promise<void> {
+  const data = { name: p.name.trim(), phone: p.phone.replace(/[\s-]/g, ''), city: p.city.trim(), cityId: p.cityId };
+  if (!db) {
+    const d = pdb(); const x = d.users.find((y) => y.uid === u.uid);
+    if (x) Object.assign(x, data); psave(d); pnotify(); return;
+  }
+  if (u.hasProfile === false) await setDoc(doc(db, 'users', u.uid), { email: u.email, ...data, role: 'customer' });
+  else await updateDoc(doc(db, 'users', u.uid), data);
+  await refreshUser();
 }
 
 export async function signIn(email: string, password: string): Promise<void> {
@@ -180,19 +382,24 @@ export async function signIn(email: string, password: string): Promise<void> {
   await signInWithEmailAndPassword(auth, email.trim(), password);
 }
 
-export async function signUp(name: string, email: string, password: string, phone?: string): Promise<void> {
+export interface SignUpInput { name: string; email: string; password: string; phone: string; city: string; cityId: string | null }
+
+export async function signUp(f: SignUpInput): Promise<void> {
+  const profile = { name: f.name.trim(), phone: f.phone.replace(/[\s-]/g, ''), city: f.city.trim(), cityId: f.cityId };
   if (!auth || !db) {
-    const d = pdb(); const e = email.trim().toLowerCase();
+    const d = pdb(); const e = f.email.trim().toLowerCase();
     if (d.users.some((x) => x.email === e)) throw new Error('البريد مستخدم من قبل');
     // في وضع المعاينة فقط: أول حساب يُنشأ يكون «المالك» لتجربة لوحة الإدارة
     const role: Role = d.users.length === 0 ? 'owner' : 'customer';
-    const u: UserProfile = { uid: `u${Date.now()}`, email: e, name, phone, role };
+    const u: UserProfile = { uid: `u${Date.now()}`, email: e, ...profile, role, hasProfile: true };
     d.users.push(u); d.me = u.uid; psave(d); pnotify(); return;
   }
-  const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
-  await updateProfile(cred.user, { displayName: name });
-  // قواعد الأمان تسمح فقط بإنشاء ملف بدور customer
-  await setDoc(doc(db, 'users', cred.user.uid), { email: email.trim(), name, phone: phone ?? '', role: 'customer' });
+  const cred = await createUserWithEmailAndPassword(auth, f.email.trim(), f.password);
+  await updateProfile(cred.user, { displayName: profile.name });
+  // قواعد الأمان تسمح فقط بإنشاء ملف بدور customer ومع الحقول الإجبارية
+  await setDoc(doc(db, 'users', cred.user.uid), { email: f.email.trim(), ...profile, role: 'customer' });
+  // مستمع الحساب قد يكون قرأ الملف قبل إنشائه: نعيد القراءة
+  await refreshUser();
 }
 
 export async function resetPassword(email: string): Promise<void> {

@@ -1,11 +1,16 @@
 rules_version = '2';
 
-// قواعد أمان متجر طلوبي — تعمل على خطة Spark المجانية (بدون Cloud Functions)
+// قواعد أمان متجر طلوبي — تعمل على خطة Spark المجانية (بدون Cloud Functions وبدون Storage)
 // الأدوار: owner > admin > staff > customer  (الدور محفوظ في users/{uid}.role)
+//  - العميل: يطلب لنفسه فقط، ويرسل رقم/إثبات الحوالة، ولا يستطيع تأكيد الدفع أو تعديل الأسعار والإعدادات.
+//  - الموظف: يغيّر حالة الطلب والمخزون فقط.
+//  - المدير: الكتالوج، المدن وأسعار التوصيل، الإعلانات، إعدادات المتجر، مراجعة الدفع.
+//  - المالك: كل ما سبق + بيانات الحساب المصرفي + تعيين المدراء.
 service cloud.firestore {
   match /databases/{database}/documents {
 
     function signedIn() { return request.auth != null; }
+    function docPath(p) { return path('/databases/' + database + '/documents/' + p); }
     function role() {
       return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid))
         ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role
@@ -17,6 +22,15 @@ service cloud.firestore {
     function atLeast(r) { return signedIn() && rank(role()) >= rank(r); }
     function onlyChanged(keys) {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
+    }
+    function str(v, min, max) { return v is string && v.size() >= min && v.size() <= max; }
+    function optNum(v) { return v == null || v is number; }
+    // رابط آمن: فارغ، أو داخلي يبدأ بـ /، أو خارجي https://
+    function safeLink(v) { return v is string && v.size() <= 500 && (v == '' || v.matches('/[^/\\\\].*|/') || v.matches('https://[^\\s]+')); }
+    // صورة: رابط https، أو ملف داخل الموقع ./، أو صورة مضغوطة data URL (بدون SVG)
+    function safeImage(v) {
+      return v is string && v.size() < 900000
+        && (v == '' || v.matches('https://[^\\s]+') || v.matches('\\./[A-Za-z0-9_./-]+') || v.matches('data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+'));
     }
 
     // ---------- الكتالوج: قراءة عامة، كتابة للمدير والمالك ----------
@@ -31,7 +45,7 @@ service cloud.firestore {
 
     // ---------- المخزون ----------
     // قراءة عامة. الموظف فما فوق يعدّل الكمية مباشرة.
-    // العميل/الزائر يُنقص الكمية فقط ضمن نفس معاملة إنشاء الطلب (lastOrder = معرّف الطلب الجديد).
+    // العميل يُنقص الكمية فقط ضمن نفس معاملة إنشاء طلبه (lastOrder = معرّف الطلب الجديد).
     match /stock/{id} {
       allow read: if true;
       allow create, delete: if atLeast('admin');
@@ -43,40 +57,178 @@ service cloud.firestore {
           && request.resource.data.qty < resource.data.qty
           && request.resource.data.lastOrder is string
           && request.resource.data.lastOrder != resource.data.lastOrder
-          && !exists(/databases/$(database)/documents/orders/$(request.resource.data.lastOrder))
-          && existsAfter(/databases/$(database)/documents/orders/$(request.resource.data.lastOrder))
+          && !exists(docPath('orders/' + request.resource.data.lastOrder))
+          && existsAfter(docPath('orders/' + request.resource.data.lastOrder))
         );
     }
 
-    // ---------- الطلبات: الدفع عند الاستلام ----------
+    // ---------- إعدادات المتجر ----------
+    // العامة: طرق الدفع المفعّلة، حسابات التواصل، نص «من نحن»، معلومات التوصيل، الصفحات.
+    match /settings/public {
+      allow read: if true;
+      allow write: if atLeast('admin') && validPublicSettings(request.resource.data);
+      function validPublicSettings(d) {
+        return d.keys().hasOnly(['payments', 'contact', 'about', 'deliveryNote', 'pages'])
+          && d.payments.keys().hasOnly(['cod', 'bank']) && d.payments.cod is bool && d.payments.bank is bool
+          && d.contact.keys().hasOnly(['whatsapp', 'instagram', 'facebook', 'tiktok'])
+          && str(d.contact.whatsapp, 0, 20) && d.contact.whatsapp.matches('[0-9]*')
+          && str(d.contact.instagram, 0, 300) && (d.contact.instagram == '' || d.contact.instagram.matches('https://[^\\s]+'))
+          && str(d.contact.facebook, 0, 300) && (d.contact.facebook == '' || d.contact.facebook.matches('https://[^\\s]+'))
+          && str(d.contact.tiktok, 0, 300) && (d.contact.tiktok == '' || d.contact.tiktok.matches('https://[^\\s]+'))
+          && str(d.about, 0, 1000) && str(d.deliveryNote, 0, 1000)
+          && d.pages.keys().hasOnly(['privacy', 'terms', 'returns', 'faq'])
+          && str(d.pages.privacy, 0, 20000) && str(d.pages.terms, 0, 20000)
+          && str(d.pages.returns, 0, 20000) && str(d.pages.faq, 0, 20000);
+      }
+    }
+    // بيانات الحساب المصرفي: يقرأها المسجّلون (لعرضها عند الدفع)، ويعدّلها المالك فقط.
+    match /settings/bank {
+      allow read: if signedIn();
+      allow write: if atLeast('owner')
+        && request.resource.data.keys().hasOnly(['bankName', 'accountName', 'accountNumber', 'iban', 'instructions'])
+        && str(request.resource.data.bankName, 0, 120) && str(request.resource.data.accountName, 0, 120)
+        && str(request.resource.data.accountNumber, 0, 60) && str(request.resource.data.iban, 0, 60)
+        && str(request.resource.data.instructions, 0, 1000);
+    }
+
+    // ---------- مدن التوصيل وأسعارها (بالدينار الليبي) ----------
+    match /cities/{id} {
+      allow read: if true;
+      allow create, update: if atLeast('admin')
+        && request.resource.data.keys().hasOnly(['name', 'fee', 'active', 'order'])
+        && str(request.resource.data.name, 2, 60)
+        && request.resource.data.fee is number && request.resource.data.fee >= 0 && request.resource.data.fee <= 10000
+        && request.resource.data.active is bool
+        && request.resource.data.order is number;
+      // الحذف لا يمس الطلبات القديمة: كل طلب يحفظ اسم المدينة وسعر التوصيل داخله
+      allow delete: if atLeast('admin');
+    }
+
+    // ---------- إعلانات الصفحة الرئيسية «وصل حديثاً» ----------
+    match /ads/{id} {
+      // العامة ترى الإعلانات المفعّلة فقط (الاستعلام يجب أن يحدد active == true)
+      allow read: if resource.data.active == true || atLeast('admin');
+      allow create, update: if atLeast('admin') && validAd(request.resource.data);
+      allow delete: if atLeast('admin');
+      function validAd(d) {
+        return d.keys().hasOnly(['title', 'description', 'image', 'buttonText', 'link', 'productId', 'active', 'order', 'startAt', 'endAt', 'createdAt'])
+          && str(d.title, 1, 120) && str(d.description, 0, 500) && safeImage(d.image)
+          && str(d.buttonText, 0, 40) && safeLink(d.link) && str(d.productId, 0, 200)
+          && d.active is bool && d.order is number
+          && optNum(d.startAt) && optNum(d.endAt) && d.createdAt is number;
+      }
+    }
+
+    // ---------- الطلبات ----------
     match /orders/{id} {
+      function settingsDoc() { return docPath('settings/public'); }
+      // طريقة الدفع يجب أن تكون مفعّلة في الإعدادات (قبل حفظ أي إعدادات: الدفع عند الاستلام فقط)
+      function paymentEnabled(m) {
+        return m in ['cod', 'bank'] && (
+          exists(settingsDoc()) ? get(settingsDoc()).data.payments[m] == true : m == 'cod'
+        );
+      }
+      // سعر التوصيل يجب أن يطابق سعر المدينة المعتمدة المفعّلة، أو يبقى فارغاً لـ«مدينة أخرى»
+      function validDelivery(d) {
+        return (d.cityId == null && d.deliveryFee == null && d.total == null && str(d.delivery.city, 2, 60))
+          || (d.cityId is string
+              && exists(docPath('cities/' + d.cityId))
+              && get(docPath('cities/' + d.cityId)).data.active == true
+              && d.deliveryFee == get(docPath('cities/' + d.cityId)).data.fee
+              && d.delivery.city == get(docPath('cities/' + d.cityId)).data.name
+              && d.total == d.subtotal + d.deliveryFee);
+      }
+      // الحوالة لا تجعل الطلب مدفوعاً: أقصى حالة عند الإنشاء «قيد المراجعة»
+      function validNewPayment(d) {
+        return d.transferRef is string && d.transferRef.size() <= 64 && d.hasProof == false
+          && (d.payment == 'cod'
+                ? (d.paymentStatus == 'unpaid' && d.transferRef == '')
+                : d.paymentStatus == (d.transferRef.size() > 0 ? 'pending_review' : 'unpaid'));
+      }
       function validNewOrder() {
         let d = request.resource.data;
-        return d.keys().hasOnly(['number', 'uid', 'lines', 'subtotal', 'delivery', 'payment', 'status', 'hasPreorder', 'createdAt'])
+        return signedIn() && d.uid == request.auth.uid
+          && d.keys().hasOnly(['number', 'uid', 'lines', 'subtotal', 'delivery', 'payment', 'status', 'hasPreorder', 'createdAt',
+                               'cityId', 'deliveryFee', 'total', 'paymentStatus', 'transferRef', 'hasProof'])
+          && d.keys().hasAll(['cityId', 'deliveryFee', 'total', 'paymentStatus', 'transferRef', 'hasProof'])
           && d.status == 'new'
-          && d.payment == 'cod'
+          && paymentEnabled(d.payment)
+          && validNewPayment(d)
           && d.lines is list && d.lines.size() > 0 && d.lines.size() <= 50
           && d.subtotal is number && d.subtotal > 0
-          && d.number is string && d.number.size() < 32
-          && d.delivery.name is string && d.delivery.name.size() >= 3 && d.delivery.name.size() < 120
-          && d.delivery.phone is string && d.delivery.phone.size() >= 9 && d.delivery.phone.size() < 20
-          && d.delivery.city is string && d.delivery.address is string && d.delivery.address.size() < 500
-          && (d.uid == null || (signedIn() && d.uid == request.auth.uid));
+          && str(d.number, 1, 31)
+          && str(d.delivery.name, 3, 119)
+          && str(d.delivery.phone, 9, 19)
+          && d.delivery.address is string && d.delivery.address.size() < 500
+          && validDelivery(d);
       }
       allow create: if validNewOrder();
       allow read: if atLeast('staff') || (signedIn() && resource.data.uid == request.auth.uid);
+
+      // العميل: يرسل رقم الحوالة/الإثبات لطلبه المحوَّل فقط → «قيد المراجعة». لا يستطيع وضع «مدفوع».
+      allow update: if signedIn() && resource.data.uid == request.auth.uid
+        && resource.data.payment == 'bank'
+        && resource.data.status != 'cancelled'
+        && resource.data.get('paymentStatus', 'unpaid') in ['unpaid', 'rejected', 'pending_review']
+        && onlyChanged(['transferRef', 'hasProof', 'paymentStatus'])
+        && request.resource.data.paymentStatus == 'pending_review'
+        && request.resource.data.transferRef is string && request.resource.data.transferRef.size() <= 64
+        && request.resource.data.hasProof is bool
+        && (request.resource.data.transferRef.size() > 0 || request.resource.data.hasProof == true)
+        && (request.resource.data.hasProof == false || existsAfter(docPath('paymentProofs/' + id)));
+
+      // الموظف: حالة الطلب فقط
       allow update: if atLeast('staff') && onlyChanged(['status'])
         && request.resource.data.status in ['new', 'confirmed', 'preparing', 'shipping', 'delivered', 'cancelled'];
+
+      // المدير والمالك: الحالة + مراجعة الدفع + سعر التوصيل (الإجمالي يجب أن يطابق)
+      allow update: if atLeast('admin')
+        && onlyChanged(['status', 'paymentStatus', 'paymentNote', 'deliveryFee', 'total'])
+        && request.resource.data.status in ['new', 'confirmed', 'preparing', 'shipping', 'delivered', 'cancelled']
+        && request.resource.data.get('paymentStatus', 'unpaid') in ['unpaid', 'pending_review', 'paid', 'rejected']
+        && str(request.resource.data.get('paymentNote', ''), 0, 280)
+        && (
+          (request.resource.data.get('deliveryFee', null) == null && request.resource.data.get('total', null) == null)
+          || (request.resource.data.deliveryFee is number && request.resource.data.deliveryFee >= 0
+              && request.resource.data.total == request.resource.data.subtotal + request.resource.data.deliveryFee)
+        );
       allow delete: if atLeast('owner');
+    }
+
+    // ---------- إثبات الحوالة (صورة مضغوطة، لأن Storage غير متاح في الخطة المجانية) ----------
+    match /paymentProofs/{orderId} {
+      function ord() { return get(docPath('orders/' + orderId)).data; }
+      allow read: if atLeast('admin') || (signedIn() && resource.data.uid == request.auth.uid);
+      allow create, update: if signedIn()
+        && request.resource.data.keys().hasOnly(['uid', 'image', 'createdAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.createdAt is number
+        && request.resource.data.image is string && request.resource.data.image.size() < 900000
+        && request.resource.data.image.matches('data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+')
+        && exists(docPath('orders/' + orderId))
+        && ord().uid == request.auth.uid
+        && ord().payment == 'bank'
+        && ord().get('paymentStatus', 'unpaid') != 'paid';
+      allow delete: if atLeast('admin');
     }
 
     // ---------- المستخدمون والصلاحيات ----------
     match /users/{uid} {
+      function validProfile(d) {
+        return str(d.name, 2, 80) && str(d.phone, 9, 20) && str(d.city, 2, 60)
+          && (d.cityId == null || str(d.cityId, 1, 100));
+      }
       allow read: if (signedIn() && request.auth.uid == uid) || atLeast('admin');
-      // كل حساب جديد يبدأ عميلاً
-      allow create: if signedIn() && request.auth.uid == uid && request.resource.data.role == 'customer';
-      // المستخدم يعدّل بياناته عدا الدور
-      allow update: if signedIn() && request.auth.uid == uid && onlyChanged(['name', 'phone']);
+      // كل حساب جديد يبدأ عميلاً، والاسم والهاتف والمدينة إجبارية
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['email', 'name', 'phone', 'city', 'cityId', 'role'])
+        && request.resource.data.role == 'customer'
+        && str(request.resource.data.email, 3, 200)
+        && validProfile(request.resource.data);
+      // المستخدم يعدّل بياناته عدا الدور والبريد
+      allow update: if signedIn() && request.auth.uid == uid
+        && onlyChanged(['name', 'phone', 'city', 'cityId'])
+        && validProfile(request.resource.data);
       // تغيير الدور: المالك يعيّن أي دور عدا owner لغيره؛ المدير يعيّن customer/staff لمن هم دون المدير
       allow update: if onlyChanged(['role']) && request.auth.uid != uid && (
           (role() == 'owner' && resource.data.role != 'owner' && request.resource.data.role in ['customer', 'staff', 'admin'])

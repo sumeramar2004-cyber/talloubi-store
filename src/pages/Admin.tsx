@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { Icon } from '../components/Icon';
-import { allOrders, authErrorMessage, listProducts, listUsers, saveCategory, saveProduct, setOrderStatus, setRole, setStock } from '../lib/api';
-import { canAssignRole, formatPrice, hasRole, STATUS_LABEL } from '../lib/logic';
+import {
+  allOrders, authErrorMessage, getProof, listProducts, listUsers, reviewPayment, saveCategory, saveProduct, setOrderFee, setOrderStatus, setRole, setStock,
+} from '../lib/api';
+import { canAssignRole, formatPrice, hasRole, isValidFee, orderPriceIssues, PAYMENT_LABEL, paymentStatusOf, STATUS_LABEL } from '../lib/logic';
 import { useStore } from '../lib/store';
 import type { Category, Order, OrderStatus, Product, Role, UserProfile } from '../lib/types';
 import { Field } from './Checkout';
+import { OrderMoney, PaymentPill } from './Account';
+import { AdsAdmin, DeliveryAdmin, PaymentsAdmin, StoreInfoAdmin } from './AdminSettings';
 
-type Tab = 'orders' | 'products' | 'categories' | 'users';
+type Tab = 'orders' | 'products' | 'categories' | 'delivery' | 'payments' | 'ads' | 'store' | 'users';
 const ROLE_LABEL: Record<Role, string> = { owner: 'المالك', admin: 'مدير', staff: 'موظف', customer: 'عميل' };
 const STATUSES = Object.keys(STATUS_LABEL) as OrderStatus[];
 
@@ -21,6 +25,10 @@ export function Admin() {
     { k: 'orders', label: 'الطلبات', show: true },
     { k: 'products', label: isAdmin ? 'المنتجات' : 'المخزون', show: true },
     { k: 'categories', label: 'التصنيفات', show: isAdmin },
+    { k: 'delivery', label: 'إدارة التوصيل', show: isAdmin },
+    { k: 'payments', label: 'طرق الدفع', show: isAdmin },
+    { k: 'ads', label: 'إعلانات الرئيسية', show: isAdmin },
+    { k: 'store', label: 'التواصل والصفحات', show: isAdmin },
     { k: 'users', label: 'المستخدمون', show: isAdmin },
   ];
   return (
@@ -28,29 +36,48 @@ export function Admin() {
       <div className="chips">
         {tabs.filter((t) => t.show).map((t) => <button key={t.k} className={tab === t.k ? 'chip on' : 'chip'} onClick={() => setTab(t.k)}>{t.label}</button>)}
       </div>
-      {tab === 'orders' && <Orders />}
+      {tab === 'orders' && <Orders isAdmin={isAdmin} />}
       {tab === 'products' && <Products canEdit={isAdmin} />}
       {tab === 'categories' && isAdmin && <Categories />}
+      {tab === 'delivery' && isAdmin && <DeliveryAdmin />}
+      {tab === 'payments' && isAdmin && <PaymentsAdmin isOwner={user.role === 'owner'} />}
+      {tab === 'ads' && isAdmin && <AdsAdmin />}
+      {tab === 'store' && isAdmin && <StoreInfoAdmin />}
       {tab === 'users' && isAdmin && <Users me={user} />}
     </div>
   );
 }
 
-function Orders() {
+type OrderFilter = OrderStatus | 'open' | 'review' | 'nofee' | 'all';
+
+function Orders({ isAdmin }: { isAdmin: boolean }) {
   const { showToast } = useStore();
   const [list, setList] = useState<Order[] | null>(null);
-  const [filter, setFilter] = useState<OrderStatus | 'open'>('open');
+  const [filter, setFilter] = useState<OrderFilter>('open');
   const [open, setOpen] = useState<string | null>(null);
   const load = useCallback(() => allOrders().then(setList).catch((e) => { showToast(authErrorMessage(e)); setList([]); }), [showToast]);
   useEffect(() => { void load(); }, [load]);
-  const shown = (list ?? []).filter((o) => (filter === 'open' ? !['delivered', 'cancelled'].includes(o.status) : o.status === filter));
+  const patch = (id: string, p: Partial<Order>) => setList((l) => l?.map((o) => (o.id === id ? { ...o, ...p } : o)) ?? l);
+  const shown = (list ?? []).filter((o) => {
+    switch (filter) {
+      case 'all': return true;
+      case 'open': return !['delivered', 'cancelled'].includes(o.status);
+      case 'review': return paymentStatusOf(o) === 'pending_review';
+      case 'nofee': return o.deliveryFee === null && o.status !== 'cancelled';
+      default: return o.status === filter;
+    }
+  });
+  const nReview = (list ?? []).filter((o) => paymentStatusOf(o) === 'pending_review').length;
 
   return (
     <>
       <label className="field inline"><span>عرض</span>
-        <select value={filter} onChange={(e) => setFilter(e.target.value as OrderStatus | 'open')}>
+        <select value={filter} onChange={(e) => setFilter(e.target.value as OrderFilter)}>
           <option value="open">الطلبات المفتوحة</option>
+          <option value="review">حوالات بانتظار المراجعة{nReview ? ` (${nReview})` : ''}</option>
+          <option value="nofee">بانتظار تحديد سعر التوصيل</option>
           {STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
+          <option value="all">كل الطلبات</option>
         </select>
       </label>
       {list === null ? <div className="skel" /> : !shown.length ? <p className="muted">لا توجد طلبات هنا.</p> : (
@@ -59,25 +86,78 @@ function Orders() {
             <div key={o.id} className="a-card">
               <button className="a-card-head" onClick={() => setOpen(open === o.id ? null : o.id)} aria-expanded={open === o.id}>
                 <span><strong dir="ltr">#{o.number}</strong><small>{o.delivery.name} · {o.delivery.city}</small></span>
-                <span className="end"><strong>{formatPrice(o.subtotal)}</strong><small className="pill pill-brand-soft">{STATUS_LABEL[o.status]}</small></span>
+                <span className="end"><strong>{formatPrice(o.total ?? o.subtotal)}{o.total == null ? ' +' : ''}</strong><small className="pill pill-brand-soft">{STATUS_LABEL[o.status]}</small></span>
               </button>
-              {open === o.id && (
-                <div className="a-card-body">
-                  <a href={`tel:${o.delivery.phone}`} className="btn btn-outline btn-sm" dir="ltr">{o.delivery.phone}</a>
-                  <p className="sm">{o.delivery.address}{o.delivery.notes ? ` — ${o.delivery.notes}` : ''}</p>
-                  <ul className="sm">{o.lines.map((l) => <li key={l.productId + l.variantId}>{l.name} · {l.variantName} × {l.qty}{l.preorder ? ' (حجز مسبق)' : ''}</li>)}</ul>
-                  <label className="field"><span>تغيير الحالة</span>
-                    <select value={o.status} onChange={async (e) => {
-                      try { await setOrderStatus(o.id, e.target.value as OrderStatus); showToast('تم تحديث الحالة'); void load(); } catch (x) { showToast(authErrorMessage(x)); }
-                    }}>{STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}</select>
-                  </label>
-                </div>
-              )}
+              {open === o.id && <OrderDetail o={o} isAdmin={isAdmin} onPatch={(p) => patch(o.id, p)} />}
             </div>
           ))}
         </div>
       )}
     </>
+  );
+}
+
+function OrderDetail({ o, isAdmin, onPatch }: { o: Order; isAdmin: boolean; onPatch: (p: Partial<Order>) => void }) {
+  const { showToast, products } = useStore();
+  const [proof, setProof] = useState<string | null | undefined>(undefined);
+  const [note, setNote] = useState(o.paymentNote ?? '');
+  const [fee, setFee] = useState(o.deliveryFee != null ? String(o.deliveryFee) : '');
+  const issues = orderPriceIssues(o, products);
+  const ps = paymentStatusOf(o);
+  const run = async (fn: () => Promise<unknown>, ok: string) => { try { await fn(); showToast(ok); } catch (x) { showToast(authErrorMessage(x)); } };
+
+  return (
+    <div className="a-card-body">
+      <a href={`tel:${o.delivery.phone}`} className="btn btn-outline btn-sm" dir="ltr">{o.delivery.phone}</a>
+      <p className="sm">{o.delivery.city} — {o.delivery.address}{o.delivery.notes ? ` — ${o.delivery.notes}` : ''}</p>
+      <ul className="sm">{o.lines.map((l) => <li key={l.productId + l.variantId}>{l.name} · {l.variantName} × {l.qty} · {formatPrice(l.price)}{l.preorder ? ' (حجز مسبق)' : ''}</li>)}</ul>
+      {issues.length > 0 && <div className="alert sm"><strong>تنبيه أسعار:</strong><ul>{issues.map((t) => <li key={t}>{t}</li>)}</ul></div>}
+      <OrderMoney o={o} />
+
+      {isAdmin && o.deliveryFee !== undefined && (
+        <div className="row2 align-end">
+          <Field label={o.deliveryFee === null ? 'حدّد سعر التوصيل (د.ل)' : 'سعر التوصيل لهذا الطلب (د.ل)'}>
+            <input type="number" inputMode="decimal" min={0} value={fee} onChange={(e) => setFee(e.target.value)} />
+          </Field>
+          <button className="btn btn-outline btn-sm" onClick={() => {
+            const n = fee.trim() === '' ? null : Number(fee);
+            if (n !== null && !isValidFee(n)) return showToast('اكتب سعراً صحيحاً');
+            void run(async () => onPatch(await setOrderFee(o, n)), 'تم حفظ سعر التوصيل');
+          }}>حفظ السعر</button>
+        </div>
+      )}
+
+      <div className="pay-box">
+        <div className="order-pay"><span><strong>{PAYMENT_LABEL[o.payment] ?? o.payment}</strong></span><PaymentPill o={o} /></div>
+        {o.transferRef && <p className="sm">رقم الحوالة: <strong dir="ltr">{o.transferRef}</strong></p>}
+        {isAdmin && o.hasProof && (proof === undefined
+          ? <button className="btn btn-outline btn-sm" onClick={() => getProof(o.id).then(setProof).catch((x) => { showToast(authErrorMessage(x)); setProof(null); })}><Icon name="image" size={18} /> عرض صورة الإثبات</button>
+          : proof ? <a href={proof} target="_blank" rel="noreferrer" className="proof-view"><img src={proof} alt="إثبات الحوالة" /></a> : <p className="muted sm">لا توجد صورة.</p>)}
+        {o.payment === 'bank' && !o.transferRef && !o.hasProof && <p className="muted sm">لم يرسل العميل بيانات الحوالة بعد.</p>}
+        {isAdmin && o.payment === 'bank' && (
+          <>
+            <Field label="ملاحظة للعميل (مثلاً سبب الرفض)"><input value={note} maxLength={280} onChange={(e) => setNote(e.target.value)} /></Field>
+            <div className="row2">
+              <button className="btn btn-brand btn-sm" disabled={ps === 'paid'} onClick={() => void run(async () => { await reviewPayment(o.id, 'paid', ''); onPatch({ paymentStatus: 'paid', paymentNote: '' }); }, 'تم تأكيد وصول الحوالة')}>
+                <Icon name="check" size={16} /> تأكيد وصول الحوالة</button>
+              <button className="btn btn-outline btn-sm" disabled={ps === 'rejected'} onClick={() => void run(async () => { await reviewPayment(o.id, 'rejected', note); onPatch({ paymentStatus: 'rejected', paymentNote: note }); }, 'تم رفض الإثبات')}>
+                <Icon name="close" size={16} /> رفض الإثبات</button>
+            </div>
+          </>
+        )}
+        {isAdmin && o.payment === 'cod' && ps !== 'paid' && o.status === 'delivered' && (
+          <button className="btn btn-outline btn-sm" onClick={() => void run(async () => { await reviewPayment(o.id, 'paid', ''); onPatch({ paymentStatus: 'paid' }); }, 'تم تسجيل الدفع')}>تسجيل استلام المبلغ</button>
+        )}
+        {!isAdmin && o.payment === 'bank' && <p className="muted sm">مراجعة الحوالات من صلاحية المدير أو المالك.</p>}
+      </div>
+
+      <label className="field"><span>تغيير الحالة</span>
+        <select value={o.status} onChange={(e) => {
+          const st = e.target.value as OrderStatus;
+          void run(async () => { await setOrderStatus(o.id, st); onPatch({ status: st }); }, 'تم تحديث الحالة');
+        }}>{STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}</select>
+      </label>
+    </div>
   );
 }
 

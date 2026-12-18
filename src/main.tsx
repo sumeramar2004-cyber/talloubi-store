@@ -14,6 +14,7 @@ import { Cart } from './pages/Cart';
 import { Checkout } from './pages/Checkout';
 import { Account, Login, OrderDone } from './pages/Account';
 import { Admin } from './pages/Admin';
+import { InfoPage } from './pages/InfoPage';
 
 function Start() {
   return sessionStorage.getItem('talloubi-welcomed') ? <Navigate to="/home" replace /> : <Welcome />;
@@ -38,6 +39,7 @@ createRoot(document.getElementById('root')!).render(
             <Route path="/account" element={<Account />} />
             <Route path="/order/:id" element={<OrderDone />} />
             <Route path="/admin" element={<Admin />} />
+            <Route path="/page/:key" element={<InfoPage />} />
           </Route>
           <Route path="*" element={<Navigate to="/home" replace />} />
         </Routes>

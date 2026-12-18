@@ -1,4 +1,6 @@
-import type { CartLine, DeliveryInfo, OrderStatus, Product, Role } from './types';
+import type {
+  BankDetails, CartLine, City, DeliveryInfo, HomeAd, Order, OrderStatus, PaymentMethod, PaymentStatus, Product, Role, StoreSettings,
+} from './types';
 
 /** «95 د.ل» */
 export function formatPrice(n: number): string {
@@ -131,4 +133,128 @@ export function canAssignRole(actor: Role, target: Role, newRole: Role): boolean
   if (actor === 'owner') return target !== 'owner' && newRole !== 'owner';
   if (actor === 'admin') return RANK[target] < RANK.admin && RANK[newRole] < RANK.admin;
   return false;
+}
+
+/* ------------------------------------------------------------------ */
+/* الدفع والتوصيل والإعدادات                                            */
+/* ------------------------------------------------------------------ */
+
+/** الإعدادات الافتراضية قبل أن يحفظ المدير أي شيء: الدفع عند الاستلام فقط، ولا حسابات تواصل */
+export const DEFAULT_SETTINGS: StoreSettings = {
+  payments: { cod: true, bank: false },
+  contact: { whatsapp: '', instagram: '', facebook: '', tiktok: '' },
+  about: '',
+  deliveryNote: '',
+  pages: { privacy: '', terms: '', returns: '', faq: '' },
+};
+
+export const EMPTY_BANK: BankDetails = { bankName: '', accountName: '', accountNumber: '', iban: '', instructions: '' };
+
+/** يدمج إعدادات محفوظة (قد تكون ناقصة) مع القيم الافتراضية */
+export function mergeSettings(raw: Partial<StoreSettings> | null | undefined): StoreSettings {
+  const r = raw ?? {};
+  return {
+    payments: { ...DEFAULT_SETTINGS.payments, ...(r.payments ?? {}) },
+    contact: { ...DEFAULT_SETTINGS.contact, ...(r.contact ?? {}) },
+    about: r.about ?? '',
+    deliveryNote: r.deliveryNote ?? '',
+    pages: { ...DEFAULT_SETTINGS.pages, ...(r.pages ?? {}) },
+  };
+}
+
+/** هل بيانات التحويل المصرفي مكتملة بما يكفي لعرضها للعميل؟ */
+export function bankReady(b: BankDetails | null | undefined): boolean {
+  return !!b && !!b.bankName.trim() && !!b.accountName.trim() && !!(b.accountNumber.trim() || b.iban.trim());
+}
+
+/** طرق الدفع التي تظهر للعميل */
+export function availablePayments(s: StoreSettings, bank: BankDetails | null): PaymentMethod[] {
+  const out: PaymentMethod[] = [];
+  if (s.payments.cod) out.push('cod');
+  if (s.payments.bank && bankReady(bank)) out.push('bank');
+  return out;
+}
+
+export const PAYMENT_LABEL: Record<PaymentMethod, string> = { cod: 'الدفع عند الاستلام', bank: 'تحويل مصرفي' };
+
+export const PAYMENT_STATUS_LABEL: Record<PaymentStatus, string> = {
+  unpaid: 'لم يُدفع بعد',
+  pending_review: 'الحوالة قيد المراجعة',
+  paid: 'تم تأكيد الدفع',
+  rejected: 'رُفض إثبات الحوالة',
+};
+
+/** حالة الدفع للطلب (الطلبات القديمة بلا حقل تُعامل كغير مدفوعة) */
+export function paymentStatusOf(o: Pick<Order, 'paymentStatus'>): PaymentStatus {
+  return o.paymentStatus ?? 'unpaid';
+}
+
+/** الإجمالي = المجموع + التوصيل؛ null إذا لم يُحدَّد سعر التوصيل بعد. (بدون تقريب لتطابق تحقق قواعد الأمان) */
+export function orderTotal(subtotal: number, fee: number | null): number | null {
+  return fee === null ? null : subtotal + fee;
+}
+
+/** المدن المفعّلة مرتبة */
+export function activeCities(cities: City[]): City[] {
+  return cities.filter((c) => c.active).sort((a, b) => a.order - b.order || a.name.localeCompare(b.name, 'ar'));
+}
+
+export function isValidFee(n: unknown): n is number {
+  return typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 10000;
+}
+
+/** الإعلانات الظاهرة الآن: مفعّلة وضمن فترة العرض، مرتبة */
+export function visibleAds(ads: HomeAd[], now = Date.now()): HomeAd[] {
+  return ads
+    .filter((a) => a.active && (a.startAt == null || a.startAt <= now) && (a.endAt == null || a.endAt >= now))
+    .sort((a, b) => a.order - b.order || b.createdAt - a.createdAt);
+}
+
+/** رابط آمن: داخلي يبدأ بـ / أو خارجي https:// — يمنع javascript: وغيرها */
+export function isSafeLink(link: string): boolean {
+  return link === '' || /^\/[^/\\]/.test(link) || link === '/' || /^https:\/\/[^\s]+$/i.test(link);
+}
+
+export function isHttpsUrl(s: string): boolean {
+  return /^https:\/\/[^\s]+$/i.test(s.trim());
+}
+
+/** رقم واتساب بصيغة دولية بدون + (مثال 2189XXXXXXXX) */
+export function normalizeWhatsapp(s: string): string {
+  let d = s.replace(/[^\d]/g, '');
+  if (d.startsWith('00')) d = d.slice(2);
+  if (d.startsWith('09')) d = `218${d.slice(1)}`;
+  return d;
+}
+
+export function whatsappLink(number: string, text?: string): string {
+  const n = normalizeWhatsapp(number);
+  return `https://wa.me/${n}${text ? `?text=${encodeURIComponent(text)}` : ''}`;
+}
+
+export interface SignupForm { name: string; email: string; password: string; phone: string; cityId: string; cityOther: string }
+
+/** التحقق من حقول إنشاء الحساب — كل الحقول إجبارية. cityId = 'other' تعني «مدينة أخرى» */
+export function validateSignup(f: SignupForm): Partial<Record<keyof SignupForm, string>> {
+  const e: Partial<Record<keyof SignupForm, string>> = {};
+  if (f.name.trim().length < 3) e.name = 'اكتب اسمك الكامل (3 أحرف على الأقل)';
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(f.email.trim())) e.email = 'اكتب بريداً إلكترونياً صحيحاً';
+  if (f.password.length < 6) e.password = 'كلمة المرور يجب أن تكون 6 أحرف على الأقل';
+  if (!f.phone.trim()) e.phone = 'رقم الهاتف مطلوب';
+  else if (!isValidPhone(f.phone)) e.phone = 'رقم هاتف غير صحيح (مثال: 0912345678)';
+  if (!f.cityId) e.cityId = 'اختر مدينتك';
+  else if (f.cityId === 'other' && f.cityOther.trim().length < 2) e.cityOther = 'اكتب اسم مدينتك';
+  return e;
+}
+
+/** تنبيهات للإدارة: أسعار في الطلب تختلف عن أسعار المنتجات الحالية أو مجموع غير مطابق */
+export function orderPriceIssues(o: Pick<Order, 'lines' | 'subtotal'>, products: Product[]): string[] {
+  const issues: string[] = [];
+  for (const l of o.lines) {
+    const p = products.find((x) => x.id === l.productId);
+    if (!p) issues.push(`«${l.name}» غير موجود في الكتالوج الحالي`);
+    else if (p.price !== l.price) issues.push(`سعر «${l.name}» في الطلب ${formatPrice(l.price)} والسعر الحالي ${formatPrice(p.price)}`);
+  }
+  if (Math.abs(cartSubtotal(o.lines) - o.subtotal) > 0.001) issues.push(`المجموع المسجّل ${formatPrice(o.subtotal)} لا يطابق مجموع الأصناف ${formatPrice(cartSubtotal(o.lines))}`);
+  return issues;
 }
