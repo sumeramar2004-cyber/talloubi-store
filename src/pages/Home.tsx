@@ -35,7 +35,7 @@ export function Home() {
       </div>
       <div className="cat-grid">
         {categories.map((c) => <CategoryTile key={c.id} c={c} />)}
-        <CategoryTile c={{ id: 'preorder', name: 'الحجز المسبق', note: 'احجز قبل الوصول', order: 99, tone: 'brand' }} />
+        <CategoryTile c={{ id: 'preorder', name: 'الحجز المسبق', note: 'احجز قبل الوصول', image: './brand/cat_preorder.webp', order: 99, tone: 'cream' }} />
       </div>
 
       <section className="promo">
