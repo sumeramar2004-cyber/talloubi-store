@@ -9,7 +9,8 @@
   --f-body: 'IBM Plex Sans Arabic', system-ui, sans-serif;
 }
 *, *::before, *::after { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; }
+/* تعطيل تكبير الصفحة وتصغيرها باللمس (القرص والنقر المزدوج) مع بقاء التمرير */
+html { -webkit-text-size-adjust: 100%; touch-action: pan-x pan-y; }
 body { margin: 0; background: var(--white); color: var(--ink); font-family: var(--f-body); font-size: 15px; line-height: 1.6; -webkit-tap-highlight-color: transparent; }
 img { max-width: 100%; display: block; }
 a { color: var(--brand); text-decoration: none; }

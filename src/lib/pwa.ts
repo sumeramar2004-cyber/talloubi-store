@@ -5,6 +5,8 @@ let deferred: InstallPrompt | null = null;
 const listeners = new Set<() => void>();
 
 export function initPwa() {
+  // Safari على iOS يتجاهل user-scalable=no، فنمنع إيماءة القرص للتكبير مباشرة
+  for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferred = e as InstallPrompt; listeners.forEach((f) => f()); });
   window.addEventListener('appinstalled', () => { deferred = null; listeners.forEach((f) => f()); });
   // عامل الخدمة: يجعل المتجر قابلاً للتثبيت ويسرّع الفتح. في الإنتاج فقط.
