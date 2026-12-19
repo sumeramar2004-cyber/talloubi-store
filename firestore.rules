@@ -25,6 +25,11 @@ service cloud.firestore {
       return hasUser() && (meDoc().role == 'owner'
         || (meDoc().role in ['admin', 'staff'] && p in meDoc().get('perms', defaultPerms(meDoc().role))));
     }
+    // أي صلاحية من القائمة (فحص واحد بدل تكرار can لتقليل التقييمات)
+    function canAny(ps) {
+      return hasUser() && (meDoc().role == 'owner'
+        || (meDoc().role in ['admin', 'staff'] && meDoc().get('perms', defaultPerms(meDoc().role)).hasAny(ps)));
+    }
     function banned() { return hasUser() && meDoc().get('banned', false) == true; }
     function onlyChanged(keys) {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
@@ -406,17 +411,23 @@ service cloud.firestore {
     // ---------- إشعارات العملاء ----------
     match /notifications/{id} {
       function validNotif(d) {
-        return d.keys().hasOnly(['uid', 'title', 'body', 'link', 'type', 'read', 'createdAt'])
+        return d.keys().hasOnly(['uid', 'title', 'body', 'link', 'type', 'code', 'read', 'createdAt'])
           && str(d.uid, 1, 128) && str(d.title, 1, 120) && str(d.body, 0, 500)
           && safeLink(d.link) && !d.link.matches('https://.*')
-          && d.type in ['order', 'payment', 'promo', 'product', 'stock']
+          && d.type in ['order', 'payment', 'promo', 'product', 'stock', 'message']
+          && (!('code' in d) || (d.type == 'message' && d.code is string && d.code.matches('[A-Z0-9_-]{1,24}')))
           && d.read == false && d.createdAt is number;
       }
       allow read, delete: if signedIn() && resource.data.uid == request.auth.uid;
+      // صلاحية العملاء: ترى الإشعارات الخاصة المرسلة للعميل وحالة قراءتها
+      allow read: if resource.data.type == 'message' && canAny(['customers', 'marketing']);
       // الإدارة ترسل إشعارات الطلبات والدفع والتوفر؛ العميل ينشئ إشعار «استلمنا طلبك» لنفسه فقط
+      // الإشعار الخاص (message): لصلاحية العملاء أو التسويق فقط
       allow create: if validNotif(request.resource.data)
-        && ((can('orders') || can('payments') || can('stock') || can('marketing'))
-            || (signedIn() && request.resource.data.uid == request.auth.uid && request.resource.data.type == 'order'));
+        && (request.resource.data.type == 'message'
+          ? canAny(['customers', 'marketing'])
+          : (canAny(['orders', 'payments', 'stock', 'marketing'])
+            || (signedIn() && request.resource.data.uid == request.auth.uid && request.resource.data.type == 'order')));
       allow update: if signedIn() && resource.data.uid == request.auth.uid
         && onlyChanged(['read']) && request.resource.data.read == true;
     }

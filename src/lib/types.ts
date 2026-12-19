@@ -257,7 +257,10 @@ export interface AppNotification {
   body: string;
   /** رابط داخلي يبدأ بـ / */
   link: string;
-  type: 'order' | 'payment' | 'promo' | 'product' | 'stock';
+  /** message = إشعار خاص ترسله الإدارة لعميل بعينه */
+  type: 'order' | 'payment' | 'promo' | 'product' | 'stock' | 'message';
+  /** كود خصم مرفق بالإشعار الخاص (اختياري) */
+  code?: string;
   read: boolean;
   createdAt: number;
 }

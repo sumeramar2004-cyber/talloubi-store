@@ -5,7 +5,8 @@ import {
   collection, deleteDoc, doc, getDoc, getDocs, onSnapshot, query, setDoc, updateDoc, where, writeBatch,
 } from 'firebase/firestore';
 import { db } from './firebase';
-import { logAudit, newId, pdb, psave, type Actor } from './api';
+import { getCoupon, logAudit, newId, notifData, pdb, psave, type Actor } from './api';
+import { normalizeCode, validateCustomerMessage, type CustomerMessage } from './logic';
 import type { AppNotification, AuditEntry, Broadcast, CustomerNote, Order, Product, Review, UserProfile } from './types';
 
 const snapList = <T,>(snap: { docs: { id: string; data: () => unknown }[] }) => snap.docs.map((d) => ({ id: d.id, ...(d.data() as object) }) as T);
@@ -22,6 +23,32 @@ export function watchNotifications(uid: string, cb: (n: AppNotification[]) => vo
   }
   return onSnapshot(query(collection(db, 'notifications'), where('uid', '==', uid)),
     (snap) => cb(snapList<AppNotification>(snap).sort((a, b) => b.createdAt - a.createdAt).slice(0, 100)), () => cb([]));
+}
+
+/* ------------------------------------------------------------------ */
+/* الإشعار الخاص: رسالة من الإدارة لعميل بعينه (كوبون، استفسار، مشكلة) */
+/* ------------------------------------------------------------------ */
+export async function sendCustomerMessage(u: UserProfile, m: CustomerMessage, actor: Actor): Promise<void> {
+  const errs = validateCustomerMessage(m);
+  if (Object.keys(errs).length) throw new Error(Object.values(errs)[0]);
+  const code = normalizeCode(m.code);
+  if (code) {
+    const c = await getCoupon(code);
+    if (!c) throw new Error(`كود الخصم ${code} غير موجود. أنشئه أولاً من قسم أكواد الخصم.`);
+    if (!c.active) throw new Error(`كود الخصم ${code} غير مفعّل. فعّله أولاً من قسم أكواد الخصم.`);
+  }
+  const data = notifData({ uid: u.uid, type: 'message', title: m.title.trim(), body: m.body.trim(), link: m.link, code: code || undefined });
+  const audit = { action: 'إشعار خاص لعميل', target: u.email || u.name, details: `${data.title}${code ? ` · ${code}` : ''}` };
+  if (!db) { const d = pdb(); d.notifications.unshift({ id: newId('n'), ...data }); psave(d); await logAudit(actor, audit); return; }
+  await setDoc(doc(collection(db, 'notifications')), data);
+  await logAudit(actor, audit);
+}
+
+/** الإشعارات الخاصة المرسلة لعميل وحالة قراءتها (للإدارة) */
+export async function listCustomerMessages(uid: string): Promise<AppNotification[]> {
+  if (!db) return pdb().notifications.filter((n) => n.uid === uid && n.type === 'message');
+  const snap = await getDocs(query(collection(db, 'notifications'), where('uid', '==', uid), where('type', '==', 'message')));
+  return snapList<AppNotification>(snap).sort((a, b) => b.createdAt - a.createdAt);
 }
 
 export async function markNotificationsRead(ids: string[]): Promise<void> {

@@ -296,6 +296,27 @@ await expectOk('العميل يقرأ إشعاراته', () => getDocs(query(col
 await expectDenied('عميل آخر لا يقرأ إشعاراته', () => getDoc(doc(cust2.db, 'notifications', nid)));
 await expectOk('العميل يميّز إشعاراً كمقروء', () => updateDoc(doc(cust.db, 'notifications', nid), { read: true }));
 await expectDenied('العميل لا يغيّر نص الإشعار', () => updateDoc(doc(cust.db, 'notifications', nid), { title: 'x' }));
+
+console.log('الإشعار الخاص للعميل');
+const MSG = (uid, x = {}) => NOTIF(uid, { type: 'message', title: 'مبروك، حصلت على كود خصم', body: 'استخدمه في طلبك القادم', link: '', code: 'WIN10', ...x });
+let mid;
+await expectOk('صلاحية العملاء ترسل إشعاراً خاصاً مع كود', async () => { const r = doc(collection(care.db, 'notifications')); await setDoc(r, MSG(cust.uid)); mid = r.id; });
+await expectOk('صلاحية التسويق ترسل إشعاراً خاصاً بدون كود', () => { const { code, ...m } = MSG(cust.uid); return setDoc(doc(collection(mkt.db, 'notifications')), m); });
+await expectOk('المدير يرسل إشعاراً خاصاً', () => setDoc(doc(collection(admin.db, 'notifications')), MSG(cust.uid)));
+await expectDenied('موظف الطلبات فقط لا يرسل إشعاراً خاصاً', () => setDoc(doc(collection(staff.db, 'notifications')), MSG(cust.uid)));
+await expectDenied('موظف التحويلات فقط لا يرسل إشعاراً خاصاً', () => setDoc(doc(collection(payer.db, 'notifications')), MSG(cust.uid)));
+await expectDenied('العميل لا يرسل إشعاراً خاصاً لنفسه', () => setDoc(doc(collection(cust.db, 'notifications')), MSG(cust.uid)));
+await expectDenied('العميل لا يرسل إشعاراً خاصاً لغيره', () => setDoc(doc(collection(cust.db, 'notifications')), MSG(cust2.uid)));
+await expectDenied('الكود مسموح في الإشعار الخاص فقط', () => setDoc(doc(collection(staff.db, 'notifications')), NOTIF(cust.uid, { code: 'WIN10' })));
+await expectDenied('كود بصيغة غير صالحة مرفوض', () => setDoc(doc(collection(care.db, 'notifications')), MSG(cust.uid, { code: 'win 10!' })));
+await expectDenied('رابط خارجي في الإشعار الخاص مرفوض', () => setDoc(doc(collection(care.db, 'notifications')), MSG(cust.uid, { link: 'https://evil.example' })));
+await expectOk('العميل يقرأ إشعاره الخاص', () => getDoc(doc(cust.db, 'notifications', mid)));
+await expectDenied('عميل آخر لا يقرأ الإشعار الخاص', () => getDoc(doc(cust2.db, 'notifications', mid)));
+await expectOk('صلاحية العملاء ترى الإشعارات الخاصة للعميل وحالة قراءتها', () => getDocs(query(collection(care.db, 'notifications'), where('uid', '==', cust.uid), where('type', '==', 'message'))));
+await expectDenied('صلاحية العملاء لا ترى إشعارات الطلبات الأخرى', () => getDocs(query(collection(care.db, 'notifications'), where('uid', '==', cust.uid))));
+await expectDenied('موظف الطلبات لا يرى الإشعارات الخاصة', () => getDocs(query(collection(staff.db, 'notifications'), where('uid', '==', cust.uid), where('type', '==', 'message'))));
+await expectOk('العميل يميّز الإشعار الخاص كمقروء', () => updateDoc(doc(cust.db, 'notifications', mid), { read: true }));
+await expectDenied('العميل لا يحذف الكود من الإشعار الخاص', () => updateDoc(doc(cust.db, 'notifications', mid), { code: 'FREE100' }));
 const BC = (uid, x = {}) => ({ title: 'عرض الأسبوع', body: 'خصم 10%', link: '/shop', type: 'promo', at: Date.now(), active: true, createdBy: uid, ...x });
 await expectDenied('العميل لا ينشئ إشعاراً عاماً', () => setDoc(doc(cust.db, 'broadcasts', 'b1'), BC(cust.uid)));
 await expectDenied('الموظف بدون التسويق لا ينشئه', () => setDoc(doc(staff.db, 'broadcasts', 'b1'), BC(staff.uid)));

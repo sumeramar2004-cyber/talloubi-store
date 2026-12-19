@@ -208,6 +208,18 @@ export function orderTotal(subtotal: number, fee: number | null, discount = 0): 
   return fee === null ? null : subtotal - discount + fee;
 }
 
+/** إشعار خاص من الإدارة لعميل */
+export interface CustomerMessage { title: string; body: string; link: string; code: string }
+export function validateCustomerMessage(m: CustomerMessage): Partial<Record<keyof CustomerMessage, string>> {
+  const e: Partial<Record<keyof CustomerMessage, string>> = {};
+  if (m.title.trim().length < 3) e.title = 'أدخل عنواناً للإشعار (3 أحرف على الأقل)';
+  else if (m.title.trim().length > 120) e.title = 'يجب ألا يزيد العنوان عن 120 حرفاً';
+  if (m.body.trim().length > 500) e.body = 'يجب ألا يزيد نص الإشعار عن 500 حرف';
+  if (m.code.trim() && !/^[A-Za-z0-9_-]{1,24}$/.test(m.code.trim())) e.code = 'كود الخصم بأحرف إنجليزية وأرقام فقط';
+  if (m.link && !/^\/[\w/?=&.-]*$/.test(m.link)) e.link = 'الرابط يجب أن يكون صفحة داخل المتجر';
+  return e;
+}
+
 /** يوحّد كود الخصم: أحرف إنجليزية كبيرة وأرقام و - _ فقط */
 export function normalizeCode(s: string): string {
   return s.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 24);

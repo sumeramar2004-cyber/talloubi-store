@@ -2,11 +2,11 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Icon } from '../components/Icon';
 import { useConfirm } from '../components/ConfirmDialog';
-import { authErrorMessage, listUsers, setTeam } from '../lib/api';
-import { getCustomerNote, saveCustomerNote, setBanned } from '../lib/api-extra';
-import { ALL_PERMS, can, defaultPerms, formatPrice, normalizeArabic, PERM_LABEL, permsOf, STATUS_LABEL, whatsappLink } from '../lib/logic';
+import { authErrorMessage, listCoupons, listUsers, setTeam } from '../lib/api';
+import { getCustomerNote, listCustomerMessages, saveCustomerNote, sendCustomerMessage, setBanned } from '../lib/api-extra';
+import { ALL_PERMS, can, type CustomerMessage, defaultPerms, formatPrice, normalizeArabic, normalizeCode, PERM_LABEL, permsOf, STATUS_LABEL, validateCustomerMessage, whatsappLink } from '../lib/logic';
 import { useStore } from '../lib/store';
-import type { CustomerNote, Order, Perm, Role, UserProfile } from '../lib/types';
+import type { AppNotification, Coupon, CustomerNote, Order, Perm, Role, UserProfile } from '../lib/types';
 
 const ROLE_LABEL: Record<Role, string> = { owner: 'المالك', admin: 'مدير', staff: 'موظف', customer: 'عميل' };
 const dShort = (n?: number) => (n ? new Date(n).toLocaleDateString('ar-LY', { dateStyle: 'medium' }) : '—');
@@ -140,6 +140,7 @@ function CustomerDetail({ u, st, onChanged }: { u: UserProfile; st: CustomerStat
           ))}</ul>
         </details>
       )}
+      {(can(user, 'customers') || can(user, 'marketing')) && <CustomerMessages u={u} orders={st.orders} />}
       <label className="field"><span>ملاحظات الإدارة (لا يراها العميل)</span>
         <textarea rows={2} maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} disabled={note === undefined} />
         {note && <small className="muted">آخر تعديل {dShort(note.updatedAt)}{note.byName ? ` · ${note.byName}` : ''}</small>}
@@ -150,6 +151,95 @@ function CustomerDetail({ u, st, onChanged }: { u: UserProfile; st: CustomerStat
           {u.banned ? 'إلغاء الحظر' : 'حظر العميل'}</button>}
       </div>
     </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* إشعار خاص للعميل: يظهر له وحده في صفحة الإشعارات مع كود خصم اختياري   */
+/* ------------------------------------------------------------------ */
+const BLANK_MSG: CustomerMessage = { title: '', body: '', link: '', code: '' };
+
+function CustomerMessages({ u, orders }: { u: UserProfile; orders: Order[] }) {
+  const { showToast, actor, user } = useStore();
+  const [dialog, ask] = useConfirm();
+  const [open, setOpen] = useState(false);
+  const [m, setM] = useState<CustomerMessage>(BLANK_MSG);
+  const [errs, setErrs] = useState<Partial<Record<keyof CustomerMessage, string>>>({});
+  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState<AppNotification[] | null>(null);
+  const [coupons, setCoupons] = useState<Coupon[]>([]);
+  const load = useCallback(() => { listCustomerMessages(u.uid).then(setSent).catch(() => setSent([])); }, [u.uid]);
+  useEffect(load, [load]);
+  useEffect(() => {
+    if (open && can(user, 'marketing')) listCoupons().then((l) => setCoupons(l.filter((c) => c.active))).catch(() => undefined);
+  }, [open, user]);
+  const up = (p: Partial<CustomerMessage>) => setM((x) => ({ ...x, ...p }));
+  const who = u.name || u.email;
+
+  const send = async () => {
+    const e = validateCustomerMessage(m); setErrs(e);
+    if (Object.keys(e).length) return;
+    const code = normalizeCode(m.code);
+    const r = await ask({
+      title: `إرسال إشعار خاص إلى ${who}`, confirmText: 'إرسال الإشعار',
+      impact: [
+        'يظهر الإشعار لهذا العميل وحده في صفحة الإشعارات داخل المتجر',
+        ...(code ? [`يتضمن كود الخصم ${code}، ويستطيع العميل نسخه واستخدامه عند الطلب`] : []),
+        'يُسجَّل الإرسال في سجل النشاط باسمك',
+      ],
+    });
+    if (r === false) return;
+    setBusy(true);
+    try { await sendCustomerMessage(u, m, actor); showToast('تم إرسال الإشعار إلى العميل'); setM(BLANK_MSG); setOpen(false); load(); }
+    catch (x) { showToast(authErrorMessage(x)); } finally { setBusy(false); }
+  };
+
+  return (
+    <section className="cust-msg">
+      {dialog}
+      <div className="row-between">
+        <strong className="sm">الإشعارات الخاصة</strong>
+        {!open && <button className="btn btn-outline btn-sm" onClick={() => setOpen(true)}><Icon name="bell" size={16} /> إرسال إشعار خاص</button>}
+      </div>
+      {open && (
+        <div className="cust-msg-form">
+          <label className={errs.title ? 'field has-err' : 'field'}><span>عنوان الإشعار</span>
+            <input value={m.title} maxLength={120} placeholder="مثال: مبروك! حصلت على كود خصم" onChange={(e) => up({ title: e.target.value })} />
+            {errs.title && <small className="err">{errs.title}</small>}
+          </label>
+          <label className={errs.body ? 'field has-err' : 'field'}><span>نص الإشعار</span>
+            <textarea rows={3} maxLength={500} value={m.body} placeholder="اكتب التفاصيل التي تريد إبلاغ العميل بها" onChange={(e) => up({ body: e.target.value })} />
+            <small className="muted">{m.body.length}/500</small>
+            {errs.body && <small className="err">{errs.body}</small>}
+          </label>
+          <label className={errs.code ? 'field has-err' : 'field'}><span>كود خصم مرفق (اختياري)</span>
+            <input dir="ltr" value={m.code} maxLength={24} list={`cpn-${u.uid}`} placeholder="مثال: WIN10" onChange={(e) => up({ code: e.target.value.toUpperCase() })} />
+            {coupons.length > 0 && <datalist id={`cpn-${u.uid}`}>{coupons.map((c) => <option key={c.code} value={c.code} />)}</datalist>}
+            <small className="muted">يجب أن يكون الكود موجوداً ومفعّلاً في قسم أكواد الخصم.</small>
+            {errs.code && <small className="err">{errs.code}</small>}
+          </label>
+          <label className="field"><span>عند الضغط على الإشعار يفتح</span>
+            <select value={m.link} onChange={(e) => up({ link: e.target.value })}>
+              <option value="">لا شيء (إشعار نصي فقط)</option>
+              <option value="/shop">صفحة التسوق</option>
+              {orders.slice(0, 20).map((o) => <option key={o.id} value={`/orders/${o.id}`}>الطلب #{o.number} · {STATUS_LABEL[o.status]}</option>)}
+            </select>
+          </label>
+          <div className="row2">
+            <button className="btn btn-brand btn-sm" disabled={busy} onClick={() => void send()}>{busy ? 'جارٍ الإرسال…' : 'إرسال الإشعار'}</button>
+            <button className="btn btn-outline btn-sm" disabled={busy} onClick={() => { setOpen(false); setErrs({}); }}>إلغاء</button>
+          </div>
+        </div>
+      )}
+      {sent === null ? null : !sent.length ? <p className="muted sm">لم يُرسل لهذا العميل أي إشعار خاص بعد.</p> : (
+        <ul className="sm cust-msg-list">{sent.slice(0, 10).map((n) => (
+          <li key={n.id}>
+            <span><strong>{n.title}</strong>{n.code && <> · <span dir="ltr">{n.code}</span></>}<br /><small className="muted">{dShort(n.createdAt)}</small></span>
+            <span className={n.read ? 'pill pill-ok' : 'pill pill-soft'}>{n.read ? 'مقروء' : 'لم يُقرأ بعد'}</span>
+          </li>
+        ))}</ul>
+      )}
+    </section>
   );
 }
 

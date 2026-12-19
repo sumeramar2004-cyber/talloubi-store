@@ -53,11 +53,11 @@ function pnotify() { const u = pme(); authListeners.forEach((f) => f(u)); }
 /* ------------------------------------------------------------------ */
 /* الإشعارات وسجل النشاط: تُكتب مع العملية نفسها في دفعة واحدة            */
 /* ------------------------------------------------------------------ */
-export type NotifInput = Pick<AppNotification, 'uid' | 'title' | 'body' | 'link' | 'type'>;
+export type NotifInput = Pick<AppNotification, 'uid' | 'title' | 'body' | 'link' | 'type' | 'code'>;
 export type AuditInput = Pick<AuditEntry, 'action' | 'target' | 'details'>;
 
-function notifData(n: NotifInput): Omit<AppNotification, 'id'> {
-  return { uid: n.uid, title: n.title.slice(0, 120), body: n.body.slice(0, 500), link: n.link, type: n.type, read: false, createdAt: Date.now() };
+export function notifData(n: NotifInput): Omit<AppNotification, 'id'> {
+  return { uid: n.uid, title: n.title.slice(0, 120), body: n.body.slice(0, 500), link: n.link, type: n.type, ...(n.code ? { code: n.code } : {}), read: false, createdAt: Date.now() };
 }
 function auditData(a: Actor, x: AuditInput): Omit<AuditEntry, 'id'> {
   return { at: Date.now(), uid: a.uid, name: (a.name || '').slice(0, 80), action: x.action.slice(0, 80), target: x.target.slice(0, 200), details: x.details.slice(0, 500) };
